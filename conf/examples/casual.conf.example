@@ -1,0 +1,10 @@
+# Design choices for preview. Does not change inventory availability.
+[worldserver]
+Wayfarer.Economy.Enable = 1
+Wayfarer.Economy.DiagnosticOnly = 1
+Wayfarer.Economy.Merchant.Legacies.Mode = Free
+Wayfarer.Economy.Merchant.Legacies.ExtendedCost = Preserve
+Wayfarer.Economy.Category.Quartermaster.Potions.Mode = Multiplier
+Wayfarer.Economy.Category.Quartermaster.Potions.Multiplier = 0.75
+Wayfarer.Economy.Category.Provisioner.Food.Mode = Multiplier
+Wayfarer.Economy.Category.Provisioner.Food.Multiplier = 0.80

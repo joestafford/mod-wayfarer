@@ -1,0 +1,4 @@
+# Existing Restwow gold and currency terms.
+[worldserver]
+Wayfarer.Economy.Enable = 0
+Wayfarer.Economy.Default.Mode = Preserve

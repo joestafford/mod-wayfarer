@@ -1,0 +1,80 @@
+diff --git a/src/server/game/Scripting/ScriptMgr.h b/src/server/game/Scripting/ScriptMgr.h
+--- a/src/server/game/Scripting/ScriptMgr.h
++++ b/src/server/game/Scripting/ScriptMgr.h
+@@ -418,6 +418,7 @@
+     bool OnPlayerCanAreaExploreAndOutdoor(Player* player);
+     void OnPlayerVictimRewardBefore(Player* player, Player* victim, uint32& killer_title, int32& victim_rank);
+     void OnPlayerVictimRewardAfter(Player* player, Player* victim, uint32& killer_title, int32& victim_rank, float& honor_f);
++    void OnPlayerItemArmorAndBlock(Player const* player, ItemTemplate const* proto, uint8 slot, uint32& armor, uint32& block);
+     void OnPlayerCustomScalingStatValueBefore(Player* player, ItemTemplate const* proto, uint8 slot, bool apply, uint32& CustomScalingStatValue);
+     void OnPlayerCustomScalingStatValue(Player* player, ItemTemplate const* proto, uint32& statType, int32& val, uint8 itemProtoStatNumber, uint32 ScalingStatValue, ScalingStatValuesEntry const* ssv);
+     void OnPlayerApplyItemModsBefore(Player* player, uint8 slot, bool apply, uint8 itemProtoStatNumber, uint32 statType, int32& val);
+diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.h b/src/server/game/Scripting/ScriptDefines/PlayerScript.h
+--- a/src/server/game/Scripting/ScriptDefines/PlayerScript.h
++++ b/src/server/game/Scripting/ScriptDefines/PlayerScript.h
+@@ -23,6 +23,8 @@
+ #include "DBCStructure.h"
+ #include <vector>
+ 
++#define ACORE_HAS_ITEM_ARMOR_BLOCK_HOOK 1
++
+ // TODO to remove
+ #include "AchievementMgr.h"
+ #include "KillRewarder.h"
+@@ -161,6 +163,7 @@
+     PLAYERHOOK_CAN_AREA_EXPLORE_AND_OUTDOOR,
+     PLAYERHOOK_ON_VICTIM_REWARD_BEFORE,
+     PLAYERHOOK_ON_VICTIM_REWARD_AFTER,
++    PLAYERHOOK_ON_ITEM_ARMOR_AND_BLOCK,
+     PLAYERHOOK_ON_CUSTOM_SCALING_STAT_VALUE_BEFORE,
+     PLAYERHOOK_ON_CUSTOM_SCALING_STAT_VALUE,
+     PLAYERHOOK_ON_APPLY_ITEM_MODS_BEFORE,
+@@ -594,6 +597,9 @@
+ 
+     virtual void OnPlayerVictimRewardAfter(Player* /*player*/, Player* /*victim*/, uint32& /*killer_title*/, int32& /*victim_rank*/, float& /*honor_f*/) { }
+ 
++    // Resolve item values consistently for both application and removal.
++    virtual void OnPlayerItemArmorAndBlock(Player const* /*player*/, ItemTemplate const* /*proto*/, uint8 /*slot*/, uint32& /*armor*/, uint32& /*block*/) { }
++
+     virtual void OnPlayerCustomScalingStatValueBefore(Player* /*player*/, ItemTemplate const* /*proto*/, uint8 /*slot*/, bool /*apply*/, uint32& /*CustomScalingStatValue*/) { }
+ 
+     virtual void OnPlayerCustomScalingStatValue(Player* /*player*/, ItemTemplate const* /*proto*/, uint32& /*statType*/, int32& /*val*/, uint8 /*itemProtoStatNumber*/, uint32 /*ScalingStatValue*/, ScalingStatValuesEntry const* /*ssv*/) { }
+diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp b/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
+--- a/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
++++ b/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
+@@ -652,6 +652,11 @@
+     CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_ON_VICTIM_REWARD_AFTER, script->OnPlayerVictimRewardAfter(player, victim, killer_title, victim_rank, honor_f));
+ }
+ 
++void ScriptMgr::OnPlayerItemArmorAndBlock(Player const* player, ItemTemplate const* proto, uint8 slot, uint32& armor, uint32& block)
++{
++    CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_ON_ITEM_ARMOR_AND_BLOCK, script->OnPlayerItemArmorAndBlock(player, proto, slot, armor, block));
++}
++
+ void ScriptMgr::OnPlayerCustomScalingStatValueBefore(Player* player, ItemTemplate const* proto, uint8 slot, bool apply, uint32& CustomScalingStatValue)
+ {
+     CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_ON_CUSTOM_SCALING_STAT_VALUE_BEFORE, script->OnPlayerCustomScalingStatValueBefore(player, proto, slot, apply, CustomScalingStatValue));
+diff --git a/src/server/game/Entities/Player/Player.cpp b/src/server/game/Entities/Player/Player.cpp
+--- a/src/server/game/Entities/Player/Player.cpp
++++ b/src/server/game/Entities/Player/Player.cpp
+@@ -7041,6 +7041,9 @@
+     else if (armor && proto->ArmorDamageModifier)
+         armor -= uint32(proto->ArmorDamageModifier);
+ 
++    uint32 block = proto->Block;
++    sScriptMgr->OnPlayerItemArmorAndBlock(this, proto, slot, armor, block);
++
+     if (armor)
+     {
+         UnitModifierFlatType modType = TOTAL_VALUE;
+@@ -7064,8 +7067,8 @@
+     if (proto->ArmorDamageModifier > 0 && sScriptMgr->OnPlayerCanArmorDamageModifier(this))
+         HandleStatFlatModifier(UNIT_MOD_ARMOR, TOTAL_VALUE, float(proto->ArmorDamageModifier), apply);
+ 
+-    if (proto->Block)
+-        HandleBaseModFlatValue(SHIELD_BLOCK_VALUE, float(proto->Block), apply);
++    if (block)
++        HandleBaseModFlatValue(SHIELD_BLOCK_VALUE, float(block), apply);
+ 
+     if (proto->HolyRes)
+         HandleStatFlatModifier(UNIT_MOD_RESISTANCE_HOLY, BASE_VALUE, float(proto->HolyRes), apply);

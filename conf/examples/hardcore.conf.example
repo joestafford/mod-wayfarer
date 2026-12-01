@@ -1,0 +1,8 @@
+# Design choices for preview. Does not change inventory availability.
+[worldserver]
+Wayfarer.Economy.Enable = 1
+Wayfarer.Economy.DiagnosticOnly = 1
+Wayfarer.Economy.Default.Mode = Multiplier
+Wayfarer.Economy.Default.Multiplier = 2.0
+Wayfarer.Economy.Merchant.Legacies.Mode = Fixed
+Wayfarer.Economy.Merchant.Legacies.Copper = 25000

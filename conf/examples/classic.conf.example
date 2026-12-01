@@ -1,0 +1,4 @@
+# Use the database's current native terms, including extended costs.
+[worldserver]
+Wayfarer.Economy.Enable = 1
+Wayfarer.Economy.Default.Mode = Native

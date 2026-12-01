@@ -1,0 +1,56 @@
+name: Foundation validation
+on:
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tools/test_foundation.sh
+  worldserver:
+    strategy:
+      fail-fast: false
+      matrix:
+        capability: [standard, enhanced]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: wayfarer
+      - uses: actions/checkout@v4
+        with:
+          repository: mod-playerbots/azerothcore-wotlk
+          ref: 45aabaa60ce2ec7f545a01ca5f5cc85ebcc958b8
+          path: core
+      - uses: actions/checkout@v4
+        with:
+          repository: mod-playerbots/mod-playerbots
+          ref: 63a27bf038a2215dc96d82b6a4b5027d4e8e9273
+          path: core/modules/mod-playerbots
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libmysqlclient-dev libssl-dev libbz2-dev libreadline-dev libncurses-dev libboost-all-dev
+      - if: matrix.capability == 'enhanced'
+        run: |
+          patch_path="$GITHUB_WORKSPACE/wayfarer/docs/patches/vendor-offer-authorization.patch"
+          git -C core apply --check "$patch_path"
+          git -C core apply "$patch_path"
+          python3 wayfarer/tools/check_vendor_hook.py core
+          quote_patch="$GITHUB_WORKSPACE/wayfarer/docs/patches/vendor-gold-quote.patch"
+          git -C core apply --check "$quote_patch"
+          git -C core apply "$quote_patch"
+          python3 wayfarer/tools/check_vendor_quote.py core
+          scaling_patch="$GITHUB_WORKSPACE/wayfarer/docs/patches/item-armor-and-block.patch"
+          git -C core apply --check "$scaling_patch"
+          git -C core apply "$scaling_patch"
+          python3 wayfarer/tools/check_item_scaling_hook.py core
+      - run: |
+          mkdir -p core/modules/mod-wayfarer
+          cp -R wayfarer/src wayfarer/conf core/modules/mod-wayfarer/
+          cmake -S core -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DMODULES=static
+          cmake --build build --target worldserver --parallel 2

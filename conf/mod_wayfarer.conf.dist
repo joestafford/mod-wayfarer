@@ -1,0 +1,26 @@
+[worldserver]
+# 0 or 1. Restart to apply. See docs/CONFIGURATION.md for scoped overrides.
+# Standard core requires explicit diagnostic mode for restrictive settings.
+Wayfarer.Availability.DiagnosticOnly = 0
+Wayfarer.Enable = 1
+Wayfarer.Merchants.Enable = 1
+Wayfarer.Merchants.Legacies.Enable = 1
+Wayfarer.Merchants.Quartermaster.Enable = 1
+Wayfarer.Merchants.Artisan.Enable = 1
+Wayfarer.Merchants.Stablekeeper.Enable = 1
+Wayfarer.Merchants.Provisioner.Enable = 1
+Wayfarer.Heirlooms.Enable = 1
+Wayfarer.Heirlooms.Native.Enable = 1
+Wayfarer.Heirlooms.Expanded.Enable = 1
+Wayfarer.Scaling.Enable = 0
+Wayfarer.Debug.Enable = 0
+
+# Preserve native transaction behavior. Restart to apply.
+Wayfarer.Economy.Enable = 0
+Wayfarer.Economy.DiagnosticOnly = 0
+Wayfarer.Economy.Experimental = 0
+Wayfarer.Economy.Default.Mode = Preserve
+
+# Shields are preview-only by default. Activation also needs the optional hooks.
+Wayfarer.Scaling.DiagnosticOnly = 0
+Wayfarer.Scaling.Experimental = 0

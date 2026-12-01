@@ -66,3 +66,14 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+# Local administrator material
+/exports/
+*.conf
+*.sql.gz
+*.sql.zst
+
+# Administrator-provided raw reference exports
+/reference/
+__pycache__/
+/.venv/

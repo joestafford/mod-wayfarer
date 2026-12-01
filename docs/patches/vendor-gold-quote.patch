@@ -1,0 +1,136 @@
+diff --git a/src/server/game/Scripting/ScriptMgr.h b/src/server/game/Scripting/ScriptMgr.h
+--- a/src/server/game/Scripting/ScriptMgr.h
++++ b/src/server/game/Scripting/ScriptMgr.h
+@@ -476,6 +476,7 @@
+     void OnPlayerSetSkill(Player* player, uint32 skillId, uint32 value, uint32 max, uint32 step, uint32 newValue);
+     bool OnPlayerCanResurrect(Player* player);
+     bool OnPlayerCanGiveLevel(Player* player, uint8 newLevel);
++    VendorGoldQuoteResult GetVendorGoldQuote(Player const* player, Creature const* vendor, uint32 inventoryEntry, VendorItem const& offer, ItemTemplate const& item, float discount, uint32& copper);
+     bool OnPlayerCanAccessVendorOffer(Player const* player, Creature const* vendor, uint32 inventoryEntry, VendorItem const& offer);
+     void OnPlayerSendListInventory(Player* player, ObjectGuid vendorGuid, uint32& vendorEntry);
+     void OnPlayerGetReputationPriceDiscount(Player const* player, Creature const* creature, float& discount);
+diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.h b/src/server/game/Scripting/ScriptDefines/PlayerScript.h
+--- a/src/server/game/Scripting/ScriptDefines/PlayerScript.h
++++ b/src/server/game/Scripting/ScriptDefines/PlayerScript.h
+@@ -39,6 +39,15 @@
+ 
+ // Version 1 provides the same veto point for native listing and purchase.
+ #define ACORE_HAS_VENDOR_OFFER_HOOK 1
++
++#define ACORE_HAS_VENDOR_GOLD_QUOTE 1
++
++enum class VendorGoldQuoteResult : uint8
++{
++    Native,
++    Override,
++    Deny
++};
+ 
+ enum PlayerHook
+ {
+@@ -240,6 +249,7 @@
+     PLAYERHOOK_ON_GET_TRAINER_SPELL_STATE,
+     PLAYERHOOK_ON_AFTER_TRAIN_SPELL,
+     PLAYERHOOK_CAN_ACCESS_VENDOR_OFFER,
++    PLAYERHOOK_GET_VENDOR_GOLD_QUOTE,
+     PLAYERHOOK_END
+ };
+ 
+@@ -856,6 +866,12 @@
+      */
+     virtual bool OnPlayerCanGiveLevel(Player* /*player*/, uint8 /*newLevel*/) { return true; }
+ 
++    // Override supplies final discounted copper per native purchase bundle.
++    // Native abstains. Deny suppresses the offer without side effects.
++    virtual VendorGoldQuoteResult GetVendorGoldQuote(Player const* /*player*/, Creature const* /*vendor*/,
++        uint32 /*inventoryEntry*/, VendorItem const& /*offer*/, ItemTemplate const& /*item*/,
++        float /*discount*/, uint32& /*copper*/) { return VendorGoldQuoteResult::Native; }
++
+     // Return false to veto the exact offer in native listing and purchase.
+     // True leaves the core's own validation in force. The arguments are read-only.
+     virtual bool OnPlayerCanAccessVendorOffer(Player const* /*player*/, Creature const* /*vendor*/, uint32 /*inventoryEntry*/, VendorItem const& /*offer*/) { return true; }
+diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp b/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
+--- a/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
++++ b/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
+@@ -958,6 +958,23 @@
+     CALL_ENABLED_BOOLEAN_HOOKS(PlayerScript, PLAYERHOOK_ON_CAN_GIVE_LEVEL, !script->OnPlayerCanGiveLevel(player, newLevel));
+ }
+ 
++VendorGoldQuoteResult ScriptMgr::GetVendorGoldQuote(Player const* player, Creature const* vendor, uint32 inventoryEntry, VendorItem const& offer, ItemTemplate const& item, float discount, uint32& copper)
++{
++    bool claimed = false;
++    CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_GET_VENDOR_GOLD_QUOTE,
++        uint32 candidate = UINT32_MAX;
++        VendorGoldQuoteResult const result = script->GetVendorGoldQuote(player, vendor, inventoryEntry, offer, item, discount, candidate);
++        if (result == VendorGoldQuoteResult::Deny || (result == VendorGoldQuoteResult::Override && claimed))
++            return VendorGoldQuoteResult::Deny;
++        if (result == VendorGoldQuoteResult::Override)
++        {
++            copper = candidate;
++            claimed = true;
++        }
++    );
++    return claimed ? VendorGoldQuoteResult::Override : VendorGoldQuoteResult::Native;
++}
++
+ bool ScriptMgr::OnPlayerCanAccessVendorOffer(Player const* player, Creature const* vendor, uint32 inventoryEntry, VendorItem const& offer)
+ {
+     CALL_ENABLED_BOOLEAN_HOOKS(PlayerScript, PLAYERHOOK_CAN_ACCESS_VENDOR_OFFER,
+diff --git a/src/server/game/Handlers/ItemHandler.cpp b/src/server/game/Handlers/ItemHandler.cpp
+--- a/src/server/game/Handlers/ItemHandler.cpp
++++ b/src/server/game/Handlers/ItemHandler.cpp
+@@ -944,8 +944,13 @@
+                 if (!sScriptMgr->OnPlayerCanAccessVendorOffer(_player, vendor, inventoryEntry, *item))
+                     continue;
+ 
+-                // reputation discount
+-                int32 price = item->IsGoldRequired(itemTemplate) ? uint32(std::floor(itemTemplate->BuyPrice * discountMod)) : 0;
++                uint32 price = 0;
++                auto const quote = sScriptMgr->GetVendorGoldQuote(_player, vendor, inventoryEntry, *item, *itemTemplate, discountMod, price);
++                if (quote == VendorGoldQuoteResult::Deny ||
++                    (quote == VendorGoldQuoteResult::Override && price > MAX_MONEY_AMOUNT))
++                    continue;
++                if (quote == VendorGoldQuoteResult::Native)
++                    price = item->IsGoldRequired(itemTemplate) ? uint32(std::floor(itemTemplate->BuyPrice * discountMod)) : 0;
+ 
+                 data << uint32(slot + 1);       // client expects counting to start at 1
+                 data << uint32(item->item);
+diff --git a/src/server/game/Entities/Player/Player.cpp b/src/server/game/Entities/Player/Player.cpp
+--- a/src/server/game/Entities/Player/Player.cpp
++++ b/src/server/game/Entities/Player/Player.cpp
+@@ -11079,7 +11079,25 @@
+     }
+ 
+     uint32 price = 0;
+-    if (crItem->IsGoldRequired(pProto) && pProto->BuyPrice > 0) //Assume price cannot be negative (do not know why it is int32)
++    uint32 bundlePrice = 0;
++    float const discount = GetReputationPriceDiscount(creature);
++    auto const quote = sScriptMgr->GetVendorGoldQuote(this, creature, inventoryEntry, *crItem, *pProto, discount, bundlePrice);
++    if (quote == VendorGoldQuoteResult::Deny)
++    {
++        SendBuyError(BUY_ERR_CANT_FIND_ITEM, creature, item, 0);
++        return false;
++    }
++    if (quote == VendorGoldQuoteResult::Override)
++    {
++        uint64 const total = uint64(bundlePrice) * count;
++        if (total > MAX_MONEY_AMOUNT || !HasEnoughMoney(uint32(total)))
++        {
++            SendBuyError(BUY_ERR_NOT_ENOUGHT_MONEY, creature, item, 0);
++            return false;
++        }
++        price = uint32(total);
++    }
++    else if (crItem->IsGoldRequired(pProto) && pProto->BuyPrice > 0) //Assume price cannot be negative (do not know why it is int32)
+     {
+         uint32 maxCount = MAX_MONEY_AMOUNT / pProto->BuyPrice;
+         if ((uint32)count > maxCount)
+@@ -11090,7 +11108,7 @@
+         price = pProto->BuyPrice * count; //it should not exceed MAX_MONEY_AMOUNT
+ 
+         // reputation discount
+-        price = uint32(std::floor(price * GetReputationPriceDiscount(creature)));
++        price = uint32(std::floor(price * discount));
+ 
+         if (!HasEnoughMoney(price))
+         {
