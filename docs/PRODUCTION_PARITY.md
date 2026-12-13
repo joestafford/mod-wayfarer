@@ -1,6 +1,6 @@
 # Remaining Restwow parity inputs
 
-The isolated database rehearsal passed previously. The recorded core is present locally and predates the Wayfarer development pin. Nine recorded modules were locally available and built at their recorded revisions. The following public repositories are recorded for the remaining modules. These revisions were not substituted with current upstream branches.
+The isolated database rehearsal passed previously. The recorded core is present locally and predates the Wayfarer development pin. Nine recorded modules were locally available and built at their recorded revisions. The following public repositories are recorded for the modules missing at the original rehearsal. Phase 6 retrieved and inspected the exact Individual XP and Individual Progression revisions using temporary public-source checkouts. Phase 6B also retrieved Guildhouse and built all twelve exact module revisions into the [local playtest stack](LOCAL_PLAYTEST.md). Effective production service configuration remains outstanding.
 
 | Module | Recorded repository | Branch | Commit | Expected checkout under the staging core |
 |---|---|---|---|---|
@@ -8,7 +8,7 @@ The isolated database rehearsal passed previously. The recorded core is present 
 | Individual progression | [ZhengPeiRu21/mod-individual-progression](https://github.com/ZhengPeiRu21/mod-individual-progression.git) | `master` | `e1795553d381e561ab5f37585566c22e23cdff73` | `modules/mod-individual-progression/` |
 | Individual XP | [azerothcore/mod-individual-xp](https://github.com/azerothcore/mod-individual-xp.git) | `master` | `1e7640aac09a62a5ca521456aff71e45fa915155` | `modules/mod-individual-xp/` |
 
-Use the exact recorded commits in a separate staging tree. Verify each with `git -C <module-checkout> rev-parse HEAD` before building. These public references were read from the local metadata. Their availability at the recorded revisions has not been checked remotely.
+Use the exact recorded commits in a separate staging tree. Verify each with `git -C <module-checkout> rev-parse HEAD` before building. These public references were read from the local metadata. The XP and progression source review is recorded in the [XP audit](EXPERIENCE.md). The local realm uses the newer development core pin and local settings. Gameplay parity remains open.
 
 ## Administrator export
 

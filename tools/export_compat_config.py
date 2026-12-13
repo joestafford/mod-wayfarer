@@ -7,6 +7,12 @@ import re
 
 PUBLIC_KEYS = {
     "MaxPlayerLevel", "StartPlayerLevel", "StartHeroicPlayerLevel", "Expansion",
+    "Trial.LevelCap", "Rate.XP.BattlegroundBonus",
+    "Rate.XP.BattlegroundKillAV", "Rate.XP.BattlegroundKillWSG", "Rate.XP.BattlegroundKillAB",
+    "Rate.XP.BattlegroundKillEOTS", "Rate.XP.BattlegroundKillSOTA", "Rate.XP.BattlegroundKillIC",
+    "IndividualXp.MaxXPRate", "IndividualXp.DefaultXPRate",
+    "IndividualProgression.QuestXPFix", "IndividualProgression.QuestMoneyAtLevelCap",
+    "IndividualProgression.RepeatableVanillaQuestsXP", "IndividualProgression.BotAccountsMaxLevel",
     "Rate.XP.Kill", "Rate.XP.Quest", "Rate.XP.Quest.DF", "Rate.XP.Explore", "Rate.XP.Pet",
     "Playerbots.Enabled", "Playerbots.RandomBotAutologin", "Playerbots.RandomBotXPRate",
     "AutoBalance.enable", "AutoBalance.enable.rewardScaling.XP",
@@ -18,7 +24,7 @@ SCOPED_KEY = re.compile(
     r"\.(?:[A-Za-z0-9_]+\.)*(?:Enable|Enabled|MaxLevel|Rate|Multiplier|XP|XPRate))"
 )
 SECRET_KEY = re.compile(r"password|passwd|token|secret|credential|database|hostname|address|service|apikey", re.I)
-SAFE_VALUE = re.compile(r"(?:\d{1,10}(?:\.\d{1,6})?|true|false|on|off|yes|no|Preserve|Native|Free|Fixed|Multiplier)")
+SAFE_VALUE = re.compile(r"(?:\d{1,10}(?:\.\d{1,6})?|true|false|on|off|yes|no|Preserve|Native|Free|Fixed|Multiplier|Disabled|Configured)")
 
 
 def allowed(key, value):

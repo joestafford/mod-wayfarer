@@ -1,0 +1,66 @@
+diff --git a/src/server/game/Entities/Player/EquipmentPreview.h b/src/server/game/Entities/Player/EquipmentPreview.h
+new file mode 100644
+--- /dev/null
++++ b/src/server/game/Entities/Player/EquipmentPreview.h
+@@ -0,0 +1,29 @@
++#ifndef ACORE_EQUIPMENT_PREVIEW_H
++#define ACORE_EQUIPMENT_PREVIEW_H
++
++#include "DBCStructure.h"
++#include <optional>
++#include <tuple>
++#include <utility>
++
++namespace Acore::EquipmentPreview
++{
++inline int32 NativeStat(ScalingStatValuesEntry const& values, uint32 mask,
++    ScalingStatDistributionEntry const& distribution, uint8 slot)
++{
++    return (values.getssdMultiplier(mask) * distribution.Modifier[slot]) / 10000;
++}
++
++inline std::optional<std::pair<float, float>> NativeWeaponDamage(ScalingStatValuesEntry const& values,
++    uint32 mask, uint32 templateMask, uint32 delay)
++{
++    int32 const dps = values.getDPSMod(mask);
++    if (!dps)
++        return std::nullopt;
++    float const average = dps * delay / 1000.0f;
++    float const spread = values.IsTwoHand(templateMask) ? 0.2f : 0.3f;
++    return std::pair{(1.0f - spread) * average, (1.0f + spread) * average};
++}
++}
++
++#endif
+diff --git a/src/server/game/Entities/Player/Player.cpp b/src/server/game/Entities/Player/Player.cpp
+--- a/src/server/game/Entities/Player/Player.cpp
++++ b/src/server/game/Entities/Player/Player.cpp
+@@ -16,3 +16,4 @@
+  */
+ 
++#include "EquipmentPreview.h"
+ #include "Player.h"
+@@ -6849,5 +6850,5 @@
+ 
+                 statType = ssd->StatMod[i];
+-                val = (ssv->getssdMultiplier(ScalingStatValue) * ssd->Modifier[i]) / 10000;
++                val = Acore::EquipmentPreview::NativeStat(*ssv, ScalingStatValue, *ssd, i);
+             }
+             else
+@@ -7147,13 +7148,7 @@
+         if (ssv && i == 0) // scaling stats only for first damage
+         {
+-            int32 extraDPS = ssv->getDPSMod(ScalingStatValue);
+-            if (extraDPS)
+-            {
+-                float average = extraDPS * proto->Delay / 1000.0f;
+-                float mod = ssv->IsTwoHand(proto->ScalingStatValue) ? 0.2f : 0.3f;
+-
+-                minDamage = (1.0f - mod) * average;
+-                maxDamage = (1.0f + mod) * average;
+-            }
++            if (auto const scaled = Acore::EquipmentPreview::NativeWeaponDamage(*ssv, ScalingStatValue,
++                proto->ScalingStatValue, proto->Delay))
++                std::tie(minDamage, maxDamage) = *scaled;
+         }
+ 

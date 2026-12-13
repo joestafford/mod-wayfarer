@@ -1,0 +1,13 @@
+# Optional startup overlay. Contains equipment XP settings only.
+# Diagnostic preview only. Runtime XP remains native.
+Wayfarer.Heirlooms.XP.Enable = 1
+Wayfarer.Heirlooms.XP.Mode = Configured
+Wayfarer.Heirlooms.XP.DiagnosticOnly = 1
+Wayfarer.Heirlooms.XP.Slot.Head = 15
+Wayfarer.Heirlooms.XP.Slot.Shoulders = 15
+Wayfarer.Heirlooms.XP.Slot.Chest = 15
+Wayfarer.Heirlooms.XP.Slot.Legs = 15
+Wayfarer.Heirlooms.XP.Slot.Back = 10
+Wayfarer.Heirlooms.XP.Slot.Finger = 10
+Wayfarer.Heirlooms.XP.Slot.Neck = 5
+Wayfarer.Heirlooms.XP.MaximumBonusPercent = 80

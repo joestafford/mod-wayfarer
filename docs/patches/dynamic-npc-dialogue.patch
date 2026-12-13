@@ -1,0 +1,130 @@
+diff --git a/src/server/game/Entities/Creature/GossipDef.h b/src/server/game/Entities/Creature/GossipDef.h
+--- a/src/server/game/Entities/Creature/GossipDef.h
++++ b/src/server/game/Entities/Creature/GossipDef.h
+@@ -24,4 +24,6 @@
+ #include "QuestDef.h"
+ #include <map>
++
++#define ACORE_HAS_DYNAMIC_NPC_DIALOGUE 1
+ 
+ class WorldSession;
+@@ -273,4 +275,7 @@
+ 
+     void SendGossipMenu(uint32 titleTextId, ObjectGuid objectGUID);
++    // One bounded, session-local dialogue for the current gossip window.
++    bool SendDynamicGossipMenu(ObjectGuid speaker, std::string const& body);
++    [[nodiscard]] std::string const* GetDynamicGossipText(uint32 id, ObjectGuid speaker) const;
+     void SendCloseGossip();
+     void SendPointOfInterest(uint32 poiId) const;
+@@ -293,4 +298,6 @@
+     QuestMenu  _questMenu;
+     WorldSession* _session;
++    uint32 _dynamicGossipId = 0;
++    std::string _dynamicGossipBody;
+ };
+ #endif
+diff --git a/src/server/game/Entities/Creature/GossipDef.cpp b/src/server/game/Entities/Creature/GossipDef.cpp
+--- a/src/server/game/Entities/Creature/GossipDef.cpp
++++ b/src/server/game/Entities/Creature/GossipDef.cpp
+@@ -26,4 +26,6 @@
+ #include "WorldPacket.h"
+ #include "WorldSession.h"
++#include "Random.h"
++#include <atomic>
+ 
+ GossipMenu::GossipMenu()
+@@ -187,4 +189,6 @@
+ void PlayerMenu::ClearMenus()
+ {
++    _dynamicGossipId = 0;
++    _dynamicGossipBody.clear();
+     _gossipMenu.ClearMenu();
+     _questMenu.ClearMenu();
+@@ -193,4 +197,9 @@
+ void PlayerMenu::SendGossipMenu(uint32 titleTextId, ObjectGuid objectGUID)
+ {
++    if (titleTextId != _dynamicGossipId || _gossipMenu.GetSenderGUID() != objectGUID)
++    {
++        _dynamicGossipId = 0;
++        _dynamicGossipBody.clear();
++    }
+     _gossipMenu.SetSenderGUID(objectGUID);
+ 
+@@ -237,6 +246,39 @@
+ }
+ 
++bool PlayerMenu::SendDynamicGossipMenu(ObjectGuid speaker, std::string const& body)
++{
++    constexpr uint32 firstId = 0x00D00000;
++    constexpr uint32 idCount = 0x00200000;
++    if (!speaker.IsCreature() || body.empty() || body.size() > 1024 || body.find('\0') != std::string::npos)
++        return false;
++
++    // Sequence across sessions and random starting point after restart minimize
++    // reuse of a client-cache key. Only the current text is retained server-side.
++    static std::atomic<uint32> next{urand(0, idCount - 1)};
++    for (uint32 attempt = 0; attempt < 16; ++attempt)
++    {
++        uint32 const id = firstId + next.fetch_add(1, std::memory_order_relaxed) % idCount;
++        if (sObjectMgr->GetGossipText(id))
++            continue;
++        _gossipMenu.SetSenderGUID(speaker);
++        _dynamicGossipBody = body;
++        _dynamicGossipId = id;
++        SendGossipMenu(id, speaker);
++        return true;
++    }
++    return false;
++}
++
++std::string const* PlayerMenu::GetDynamicGossipText(uint32 id, ObjectGuid speaker) const
++{
++    if (!id || id != _dynamicGossipId || speaker != _gossipMenu.GetSenderGUID())
++        return nullptr;
++    return &_dynamicGossipBody;
++}
++
+ void PlayerMenu::SendCloseGossip()
+ {
++    _dynamicGossipId = 0;
++    _dynamicGossipBody.clear();
+     _gossipMenu.SetSenderGUID(ObjectGuid::Empty);
+ 
+diff --git a/src/server/game/Handlers/QueryHandler.cpp b/src/server/game/Handlers/QueryHandler.cpp
+--- a/src/server/game/Handlers/QueryHandler.cpp
++++ b/src/server/game/Handlers/QueryHandler.cpp
+@@ -283,4 +283,24 @@
+ 
+     GossipText const* gossip = sObjectMgr->GetGossipText(textID);
++    if (!gossip && textID >= 0x00D00000 && textID < 0x00F00000)
++    {
++        auto const* body = GetPlayer()->PlayerTalkClass->GetDynamicGossipText(textID, guid);
++        if (!body || !GetPlayer()->GetNPCIfCanInteractWith(guid, UNIT_NPC_FLAG_GOSSIP))
++            return;
++
++        WorldPacket dynamicText(SMSG_NPC_TEXT_UPDATE, 4 + body->size() * 2 + 264);
++        dynamicText << textID;
++        for (uint8 i = 0; i < MAX_GOSSIP_TEXT_OPTIONS; ++i)
++        {
++            dynamicText << float(i == 0);
++            dynamicText << (i == 0 ? *body : std::string{});
++            dynamicText << (i == 0 ? *body : std::string{});
++            dynamicText << uint32(0); // universal language
++            for (uint8 j = 0; j < MAX_GOSSIP_TEXT_EMOTES; ++j)
++                dynamicText << uint32(0) << uint32(0);
++        }
++        SendPacket(&dynamicText);
++        return;
++    }
+ 
+     WorldPacket data(SMSG_NPC_TEXT_UPDATE, 100);          // guess size
+diff --git a/src/server/game/Server/Protocol/Opcodes.cpp b/src/server/game/Server/Protocol/Opcodes.cpp
+--- a/src/server/game/Server/Protocol/Opcodes.cpp
++++ b/src/server/game/Server/Protocol/Opcodes.cpp
+@@ -512,5 +512,5 @@
+     /*0x17D*/ DEFINE_SERVER_OPCODE_HANDLER(SMSG_GOSSIP_MESSAGE,                                     STATUS_NEVER);
+     /*0x17E*/ DEFINE_SERVER_OPCODE_HANDLER(SMSG_GOSSIP_COMPLETE,                                    STATUS_NEVER);
+-    /*0x17F*/ DEFINE_HANDLER(CMSG_NPC_TEXT_QUERY,                                                   STATUS_LOGGEDIN,   PROCESS_INPLACE,        &WorldSession::HandleNpcTextQueryOpcode                 );
++    /*0x17F*/ DEFINE_HANDLER(CMSG_NPC_TEXT_QUERY,                                                   STATUS_LOGGEDIN,   PROCESS_THREADUNSAFE,        &WorldSession::HandleNpcTextQueryOpcode                 );
+     /*0x180*/ DEFINE_SERVER_OPCODE_HANDLER(SMSG_NPC_TEXT_UPDATE,                                    STATUS_NEVER);
+     /*0x181*/ DEFINE_SERVER_OPCODE_HANDLER(SMSG_NPC_WONT_TALK,                                      STATUS_NEVER);

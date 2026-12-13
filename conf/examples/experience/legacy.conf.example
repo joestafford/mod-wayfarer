@@ -1,0 +1,4 @@
+# Optional startup overlay. Contains equipment XP settings only.
+Wayfarer.Heirlooms.XP.Enable = 1
+Wayfarer.Heirlooms.XP.Mode = Native
+Wayfarer.Heirlooms.XP.DiagnosticOnly = 0

@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$script_dir/../.." && pwd)
+export WAYFARER_REPO="$repo"
+export WAYFARER_STATE="${WAYFARER_STATE:-$HOME/.local/share/wayfarer-development}"
+export WAYFARER_CLIENT_DATA="${WAYFARER_CLIENT_DATA:-$(cd "$repo/../azerothcore-wotlk/env/dist/bin" && pwd)}"
+validate_address() {
+    python3 - "$1" <<'PYTHON'
+import ipaddress
+import sys
+
+try:
+    address = ipaddress.IPv4Address(sys.argv[1])
+    allowed = ("127.0.0.1/32", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+    if any(address in ipaddress.IPv4Network(network) for network in allowed):
+        sys.exit(0)
+except ValueError:
+    pass
+sys.exit("Specify 127.0.0.1 or the Mac's private LAN IPv4 address.")
+PYTHON
+}
+
+listen_file="$WAYFARER_STATE/listen-ip"
+WAYFARER_LISTEN_IP=127.0.0.1
+if [[ -f "$listen_file" ]]; then
+    WAYFARER_LISTEN_IP=$(cat "$listen_file")
+fi
+validate_address "$WAYFARER_LISTEN_IP"
+export WAYFARER_LISTEN_IP
+compose=(docker compose -f "$script_dir/compose.yaml")
+schemas=(acore_auth acore_characters acore_playerbots acore_world)
+
+sql() {
+    "${compose[@]}" exec -T db sh -c 'export MYSQL_PWD="$(cat /secrets/mysql-root)"; exec mysql -uroot "$@"' mysql "$@"
+}
+
+check_auth_isolation() {
+    local result
+    result=$(sql -Nse "
+        SELECT COUNT(*)=1 AND SUM(id=1 AND name='Wayfarer Development'
+            AND address='$WAYFARER_LISTEN_IP' AND localAddress='$WAYFARER_LISTEN_IP' AND port=8085 AND gamebuild=12340)=1
+        FROM acore_auth.realmlist;
+        SELECT COUNT(*)=0 FROM acore_auth.account
+        WHERE username NOT IN ('WAYFARERDEVADMIN','WAYFARERDEVUSER')
+            AND (locked<>1 OR session_key IS NOT NULL OR totp_secret IS NOT NULL);")
+    [[ $result == $'1\n1' ]] ||
+        { echo 'Local realm routing or restored account isolation failed.' >&2; return 1; }
+}
+
+case "${1:-}" in
+    compose) shift; exec "${compose[@]}" "$@" ;;
+    start)
+        "${compose[@]}" up -d --wait db
+        check_auth_isolation
+        exec "${compose[@]}" up -d
+        ;;
+    listen)
+        address=${2:-}
+        validate_address "$address"
+        "${compose[@]}" up -d --wait db
+        "${compose[@]}" stop auth world
+        sql -e "UPDATE acore_auth.realmlist SET address='$address', localAddress='$address'
+            WHERE id=1 AND name='Wayfarer Development';"
+        umask 077
+        printf '%s\n' "$address" > "$listen_file"
+        exec "$0" start
+        ;;
+    stop) exec "${compose[@]}" stop ;;
+    restart) exec "${compose[@]}" restart world ;;
+    diagnostics) exec python3 "$script_dir/diagnostics.py" ;;
+    verify) exec python3 "$script_dir/probe.py" ;;
+    status) exec "${compose[@]}" ps ;;
+    logs) shift; exec "${compose[@]}" logs --tail 100 -f "$@" ;;
+    console) exec docker attach --sig-proxy=false "$("${compose[@]}" ps -q world)" ;;
+    sql) shift; sql "$@" ;;
+    profile)
+        python3 "$script_dir/profile.py" "${2:-}" "$WAYFARER_STATE/config/modules/mod_wayfarer.conf"
+        ;;
+    shields|small-armor|gear-sage)
+        migration=migrate_shields.py
+        if [[ $1 == small-armor ]]; then migration=migrate_small_armor.py; fi
+        if [[ $1 == gear-sage ]]; then migration=migrate_gear_sage.py; fi
+        shift
+        exec "${compose[@]}" run --rm -T --no-deps maintenance \
+            /source/tools/"$migration" acore_world --option-file /secrets/client.cnf "$@"
+        ;;
+    accounts)
+        check_auth_isolation
+        [[ $(sql -Nse "SELECT COUNT(*) FROM acore_auth.account WHERE username IN ('WAYFARERDEVADMIN','WAYFARERDEVUSER')") == 0 ]] ||
+            { echo 'A designated local account already exists.' >&2; exit 2; }
+        [[ ! -e "$WAYFARER_STATE/secrets/client-accounts.txt" ]] ||
+            { echo 'A private credentials file already exists.' >&2; exit 2; }
+        "${compose[@]}" stop world >/dev/null
+        python3 "$script_dir/accounts.py"
+        [[ $(sql -Nse "SELECT COUNT(*) FROM acore_auth.account WHERE username IN ('WAYFARERDEVADMIN','WAYFARERDEVUSER') AND locked=0") == 2 ]]
+        [[ $(sql -Nse "SELECT COUNT(*) FROM acore_auth.account_access aa JOIN acore_auth.account a ON a.id=aa.id WHERE a.username='WAYFARERDEVADMIN' AND aa.gmlevel=3 AND aa.RealmID=-1") == 1 ]]
+        echo "Accounts verified. Credentials are in $WAYFARER_STATE/secrets/client-accounts.txt."
+        "${compose[@]}" up -d world
+        ;;
+    rebuild) exec "$script_dir/rebuild" ;;
+    checkpoint)
+        [[ ${2:-} =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || { echo 'Supply a checkpoint name.' >&2; exit 2; }
+        umask 077
+        checkpoint="$WAYFARER_STATE/checkpoints/$2.sql.gz"
+        [[ ! -e "$checkpoint" ]] || { echo 'Checkpoint already exists.' >&2; exit 2; }
+        temporary=$(mktemp "$WAYFARER_STATE/checkpoints/.checkpoint.XXXXXX")
+        trap 'rm -f "$temporary"' EXIT
+        "${compose[@]}" stop auth world >/dev/null
+        "${compose[@]}" up -d --wait db >/dev/null
+        "${compose[@]}" exec -T db sh -c '
+            export MYSQL_PWD="$(cat /secrets/mysql-root)"
+            exec mysqldump -uroot --single-transaction --no-tablespaces --add-drop-database --databases "$@"
+        ' dump "${schemas[@]}" | gzip > "$temporary"
+        mv -n "$temporary" "$checkpoint"
+        (cd "$(dirname "$checkpoint")" && shasum -a 256 "$(basename "$checkpoint")") > "$checkpoint.sha256"
+        echo "Saved $checkpoint. Auth and world are stopped."
+        ;;
+    restore)
+        [[ ${2:-} =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ && ${3:-} == --replace-local ]] ||
+            { echo 'Usage: realm restore NAME --replace-local' >&2; exit 2; }
+        checkpoint="$WAYFARER_STATE/checkpoints/$2.sql.gz"
+        (cd "$(dirname "$checkpoint")" && shasum -a 256 -c "$(basename "$checkpoint").sha256")
+        gzip -t "$checkpoint"
+        "${compose[@]}" stop auth world >/dev/null
+        "${compose[@]}" up -d --wait db >/dev/null
+        gzip -dc "$checkpoint" | sql
+        check_auth_isolation
+        echo 'Checkpoint restored and local authentication isolation verified.'
+        ;;
+    *)
+        echo 'Usage: realm {start|listen IPv4|stop|restart|status|verify|diagnostics|logs|console|profile NAME|shields|small-armor|gear-sage|accounts|rebuild|checkpoint NAME|restore NAME --replace-local}' >&2
+        exit 2 ;;
+esac

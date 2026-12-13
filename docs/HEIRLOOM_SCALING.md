@@ -23,6 +23,14 @@ The core indexes ScalingStatValues by its level field, the second DBC column. It
 - Mail and plate use steep native DBC changes. The custom physical mail helm rises from 112 armor at 30 to 273 at 40, and the Valor helm rises from 235 to 480. These changes are present in native data. The core has an equip proficiency exception for some mail and plate heirlooms before the corresponding proficiency is learned. The client may display the alternate appearance or reject a right-click visually. Measure actual character stats at levels 39 and 40 before proposing changes.
 - Legacy custom spells are 57353 on 16 items, 71354 on eight, and neither on nine. No rebalancing or provenance reclassification was applied to deployed templates.
 
+The administrator’s level-9 retest on the existing Restwow SQL deployment showed
+custom heirloom attributes in the client descriptions. Native integer truncation
+can produce zero values at the lowest levels. The retest establishes tooltip
+visibility at level 9. Numerical before/after character modifiers still require
+acceptance. The [expected-stat reference](HEIRLOOM_EXPECTED_STATS.md) covers all 33
+legacy custom items and four experimental shields. The unchanged catalog remains
+the basis for validation.
+
 ## Scaling policy
 
 The standalone `StatCurve` evaluates one modifier channel. It can represent attributes, attack power, spell power or weapon damage independently of armor and block. Phase 5 exposes runtime overrides only for experimental shield armor and block. Native attributes, spell power and weapon damage remain untouched. Configuration for unsupported channels is rejected.
@@ -35,7 +43,15 @@ The module validates the entire scaling policy and requires an explicit experime
 
 The [armor and block patch](patches/item-armor-and-block.patch) adds one generic read-only-context calculation hook at the existing native modifier writes inside `_ApplyItemBonuses`. It runs after early exits and after native armor resolution. The value parameters are mutable but there are no additional apply/remove side effects. The player and template are read-only. The adapter returns the same values for the same template, level and immutable policy. It never installs the duplicate mask hook. The core retains its native signed apply/remove path and modifier categories.
 
-Ordinary equip, unequip, login inventory loading and full stat rebuild use the existing paths. `GiveLevel` removes old contributions before changing level and reapplies afterward. Downlevel tests must use the actual level-changing path rather than assuming every GM command or module uses `GiveLevel`. Weapon-only recalculation and disarm do not trigger this hook. Talent changes can alter the multipliers over the native armor category. Repair, broken-item transitions, logout teardown, off-hand swaps, bot equipment and any competing hook still require real-client or equivalent instrumented tests. Two extensions must not independently override the same item without coordination.
+There is one hook call site. Ordinary equip, unequip and swaps reach it via
+`_ApplyItemMods`. Login inventory loading calls `_ApplyAllItemMods`. A full item
+rebuild pairs `_RemoveAllItemMods` with `_ApplyAllItemMods`. Those paths all
+converge on `_ApplyItemBonuses`. `GiveLevel` calls
+`_ApplyAllLevelScaleItemMods(false)` before setting the new level and calls the
+same helper with `true` afterward. The hook therefore resolves the old level
+for removal and the new level for application. Logging out discards the
+in-memory player modifiers. Login rebuilds from persistent equipment. Native
+attribute weights and the XP spell lifecycle still use their native paths. Downlevel tests must use the actual level-changing path rather than assuming every GM command or module uses `GiveLevel`. Weapon-only recalculation and disarm do not trigger this hook. Talent changes can alter the multipliers over the native armor category. Repair, broken-item transitions, logout teardown, off-hand swaps, bot equipment and any competing hook still require real-client or equivalent instrumented tests. Two extensions must not independently override the same item without coordination.
 
 ## Shields and comparative balance
 
@@ -47,6 +63,23 @@ Ordinary equip, unequip, login inventory loading and full stat rebuild use the e
 | 910703 Hellscream's Shield Wall | 31746 | 333 | High Warlord's Shield Wall (18826), level 60, 3,366 armor and 73 block |
 
 The native sources are from pinned world templates and their client displays match Item.dbc. The experimental shared curve is 100/2, 471/10, 613/12, 1,031/19, 1,690/29, 1,973/36, 3,235/70, 5,126/134 and 6,914/194 at levels 1 through 80 using the documented anchors. For example the curve yields 599/12 at level 19, 2,983/63 at 58, 2,730/56 at 56, and 3,235/70 at 60. It is stronger than several native source items at their original level. This is a balance flag for staging review, not a correction to the native or deployed items. The mask 262144 supplies only the native attribute budget. Distribution 332 is a spell-power, stamina, intellect and MP5 profile. Distributions 7 and 333 use strength, stamina and crit, while 300 uses strength, stamina and resilience. These results provide a clearer role distinction than the names.
+
+### Interim server-side measurements
+
+A Blood Elf Paladin wearing Weathered Observer's Shield (910702) measured
+430 armor and 9 block from the shield at level 9, and 6,914 armor and 194 block
+at level 80. Each delta came from paired equipped and unequipped measurements
+and matched the configured curve. The level-9 native attributes contributed
++1 Stamina, +1 Intellect and +2 Spell Power. The tooltip continued to show the
+static template armor and block of 100 and 2. Intermediate equipped character
+totals require paired controls before they can verify raw item contributions.
+At level 80, Hellscream's Shield Wall (910703) produced 7,098 equipped armor
+and 279 equipped block, with 6,914 armor attributable to the item. The higher
+derived block is consistent with native Strength-derived block. Exact
+attribute confirmation remains open. The Paladin also passed equip, exchange,
+re-equip, removal, relog and restart checks. Repeated measured cycles,
+playerbot behavior, edge cases and balance remain open.
+[Detailed measurements](ACCEPTANCE_TESTS.md#interim-manual-results)
 
 ### Install or retire only in staging
 
@@ -62,8 +95,106 @@ python3 tools/migrate_shields.py "$WORLD_SCHEMA" --option-file "$STAGING_OPTIONS
 
 Apply creates four templates and an acquisition ledger. Once both hooks and experimental scaling are active, the effective cache is 75 Keeper offers and 315 combined offers. The database still holds 311 persistent offers. Retirement disables acquisition after restart and preserves existing templates, equipped items and inventory. Experimental scaling can remain configured for already-owned shields even after retirement. On Standard or with scaling disabled, owned items remain with their static armor/block and native attribute profile. Normal adoption still compares the unexpanded reference baseline, so explicitly installed shield rows are detectable expansion drift and require review. Do not write persistent shield NPC offers manually.
 
-## Phase 6 XP research
+## Equipment XP
 
-Local Spell DBC confirms 57353 and 71354 each apply a general XP aura (200) and quest XP aura (291) for 10% and 5% respectively. The DBC stores base points 9 and 4 using the core's base-point convention. KillRewarder and PlayerQuest consume their respective aura multipliers before their corresponding XP callbacks in the inspected paths. Active aura stacking follows the core aura and same-effect spell-group rules. A DBC stack amount of one is insufficient to infer the behavior of two equipped instances from different items. The two production XP/progression modules remain unavailable locally, so actual interaction and duplicate application are unverified.
+The [experience audit](EXPERIENCE.md) records the two native XP effects, all managed items, the exact companion-module source review, and requirements for runtime replacement.
 
-Phase 6 should trace one authoritative XP calculation per source, distinguish general and quest effects, and give explicit precedence to player-specific and progression controls. Keep native spells intact and avoid double-counting existing gear auras when supplying a server-side bonus. Test no heirloom, one item, duplicate spells, mixed spells, kill and quest XP against eligible and capped progression with both companion modules enabled.
+## Phase 7A slot capability research
+
+Pinned `ScalingStatValuesEntry` resolves the first matching attribute bit.
+There is no dedicated native attribute channel for wrists, hands, waist or
+feet. The existing armor selector exposes shoulder material columns, cloak,
+and four other material curves. It has no small-slot armor column. These
+are representative extracted values before applying distribution weights.
+
+| Level | Shoulder / Trinket | One-hand | 0x8 | Ranged | 0x40000 | Cloak armor | Other cloth / leather / mail / plate armor |
+|---:|---:|---:|---:|---:|---:|---:|---|
+| 1 | 2 | 1 | 3 | 1 | 1 | 7 | 13 / 43 / 43 / 85 |
+| 20 | 10 | 6 | 14 | 4 | 8 | 21 | 43 / 95 / 95 / 201 |
+| 40 | 19 | 11 | 26 | 8 | 14 | 33 | 65 / 133 / 273 / 480 |
+| 60 | 37 | 21 | 49 | 16 | 28 | 59 | 117 / 225 / 491 / 873 |
+| 80 | 97 | 56 | 131 | 41 | 73 | 140 | 280 / 527 / 1,171 / 2,093 |
+
+A wearer can receive a borrowed native attribute budget on a supported item
+template. Small-piece balance still needs an independent review. Using
+`0x8` unmodified would assign the same budget as the current head/leg
+profile, 131 at 80. Reweighting a distribution or using 0x40000 as a pilot
+can shorten the prototype, but 73 remains only a candidate scalar. Define
+separate wrist, hand, waist and foot armor/stat anchors using representative
+Wrath quest and dungeon gear near those levels, and natively attainable
+analogues where possible. Record actual raw increments, first nonzero levels,
+truncation, and total all-slot balance. An optional shared small-slot
+calculation is preferable if borrowing a DBC channel cannot meet those goals.
+Use the existing symmetric equipment modifier lifecycle, keep shield resolution
+separate, and compare all existing equipment deltas before enabling it.
+
+- **Tank.** Defense, dodge, parry, block rating, block value, armor and
+  stamina are distinct. Parry and shield effects apply only to eligible
+  builds. A bear and a Death Knight need separate defensive controls.
+  Avoid equating resilience with PvE mitigation or avoidance.
+- **Healer/caster.** Validate Intellect, Spirit, MP5 and spell power against
+  actual spell use and mana regeneration. Hit is a damage consideration and
+  should not consume healer budget by default. Keep distribution spell power
+  and the separate 0x8000 bonus auditable to avoid double application.
+- **Physical.** Measure Strength and Agility for the class and spec before
+  assigning AP, Hit, Crit or Armor Penetration. Revisit hybrid profiles such
+  as 331 for physical wearers.
+- **Weapons.** Existing one-hand, two-hand, caster, ranged and wand DPS
+  channels can be candidates where the inventory type, scaling distribution
+  and skill are compatible. Delay is the template's fixed speed. Verify
+  normalized damage, both hands, proc cadence, auto-shots, and Feral melee
+  interactions. The pinned `getFeralBonus` returns zero; feral behavior must
+  be measured through the actual WotLK weapon and form paths.
+- **Relics.** Use the supported idol, libram, totem or sigil subclass and
+  native class/subclass restrictions. A weapon DPS budget cannot establish
+  relic behavior. First validate native slot occupancy and existing effect
+  mechanics; then design a deliberately scoped supported proc or attribute
+  profile. Keep native and bot restrictions intact.
+- **Tooltips.** DBC-visible stats and server-authoritative modifier curves
+  can differ, as with experimental shields. Verify same-level before/after
+  server fields and compare the unmodified client. Do not use the tooltip
+  alone as acceptance evidence.
+
+## Phase 7B.1 small armor implementation
+
+The four pilots use existing first-match DBC attribute budgets and
+independent slot/material armor curves. The Enhanced adapter reuses the
+generic armor/block hook and changes only the armor argument on matching
+prototype templates. The core applies and removes that value through its
+native signed modifier path. Equipped level changes remove the previous
+level before applying the new level. Native attributes, shields, spells and
+XP follow their existing paths. Small armor entries have no XP spell or
+configured XP registry entry.
+
+Login, restart, form, talent, broken-item, death/resurrection and bot
+equipment changes follow the core application/removal paths. No new
+item-specific modifier cache or event subscription is involved.
+Arithmetic symmetry tests verify the curve. Actual lifecycle cases remain
+required. See [empirical targets and expected values](SMALL_ARMOR_ITEMIZATION.md).
+
+## Phase 7B.2 boundaries
+
+The expansion covers 16 slot/material armor curves and seven families of
+native DBC weights. It reuses the existing armor hook and native stat
+application. Retained pilot templates and curves remain unchanged. The
+native DBC set is adequate for broad physical, caster, and mana bridges.
+It cannot express the needed mix for dedicated mitigation or avoidance,
+spell-hit casters, healer-specific attributes and some PvP hybrids.
+Approval is needed before a separate generic API exposes a calculated
+typed attribute vector to the existing signed modifier path. It should
+completely resolve managed stat inputs at one point, preserve native
+equipment and XP, and validate removal symmetry. Weapon damage and class
+relic spell effects remain independent future work.
+
+## Generalized attributes
+
+The Enhanced Phase 7B.2A build can replace native stat rows on five separate
+GM-only test items. Supported native channels, coefficients, budget math and
+expected item contributions are in [Attribute scaling](ATTRIBUTE_SCALING.md).
+Existing DBC-scaled heirlooms retain their native distributions.
+
+Phase 7B.2A.5 separates calculated item fields from observed character
+modifiers. Use the [prototype anchor tables](ATTRIBUTE_SCALING.md#expected-item-contributions)
+and [gameplay procedure](ATTRIBUTE_GAMEPLAY_ACCEPTANCE.md) as paired evidence.
+Talents, proficiency, form and native rating conversion can change the
+character-sheet reading while the raw item contribution stays the same.

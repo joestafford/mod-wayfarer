@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <set>
 #include <stdexcept>
 
@@ -18,15 +17,6 @@ constexpr ShieldDefinition Definitions[]{
 };
 constexpr std::array Fields{"ArmorMultiplier", "BlockMultiplier", "MinLevel", "MaxLevel"};
 constexpr std::string_view Prefix = "Wayfarer.Scaling.";
-
-std::optional<unsigned> ParseUnsigned(std::string_view value)
-{
-    unsigned result = 0;
-    auto const [end, error] = std::from_chars(value.data(), value.data() + value.size(), result);
-    if (error != std::errc{} || end != value.data() + value.size())
-        return std::nullopt;
-    return result;
-}
 
 auto Scopes(ShieldDefinition const& shield)
 {

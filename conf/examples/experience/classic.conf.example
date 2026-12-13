@@ -1,0 +1,27 @@
+# Optional startup overlay. Contains equipment XP settings only.
+# Diagnostic preview only. Runtime XP remains native.
+Wayfarer.Heirlooms.XP.Enable = 1
+Wayfarer.Heirlooms.XP.Mode = Configured
+Wayfarer.Heirlooms.XP.DiagnosticOnly = 1
+Wayfarer.Heirlooms.XP.Category.Native = 0
+Wayfarer.Heirlooms.XP.Item.42949 = 10
+Wayfarer.Heirlooms.XP.Item.42950 = 10
+Wayfarer.Heirlooms.XP.Item.42951 = 10
+Wayfarer.Heirlooms.XP.Item.42952 = 10
+Wayfarer.Heirlooms.XP.Item.42984 = 10
+Wayfarer.Heirlooms.XP.Item.42985 = 10
+Wayfarer.Heirlooms.XP.Item.44099 = 10
+Wayfarer.Heirlooms.XP.Item.44100 = 10
+Wayfarer.Heirlooms.XP.Item.44101 = 10
+Wayfarer.Heirlooms.XP.Item.44102 = 10
+Wayfarer.Heirlooms.XP.Item.44103 = 10
+Wayfarer.Heirlooms.XP.Item.44105 = 10
+Wayfarer.Heirlooms.XP.Item.44107 = 10
+Wayfarer.Heirlooms.XP.Item.48677 = 10
+Wayfarer.Heirlooms.XP.Item.48683 = 10
+Wayfarer.Heirlooms.XP.Item.48685 = 10
+Wayfarer.Heirlooms.XP.Item.48687 = 10
+Wayfarer.Heirlooms.XP.Item.48689 = 10
+Wayfarer.Heirlooms.XP.Item.48691 = 10
+Wayfarer.Heirlooms.XP.Item.50255 = 5
+Wayfarer.Heirlooms.XP.MaximumBonusPercent = 25

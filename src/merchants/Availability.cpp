@@ -30,6 +30,25 @@ constexpr Offer ExperimentalShields[]{
 #undef WAYFARER_SHIELD
 };
 
+constexpr std::string_view SmallArmorCategory(unsigned slot)
+{
+    switch (slot)
+    {
+        case 9: return "Wrists";
+        case 10: return "Hands";
+        case 6: return "Waist";
+        case 8: return "Feet";
+    }
+    return {};
+}
+
+constexpr Offer ExperimentalArmor[]{
+#define WAYFARER_SMALL_ARMOR(id, source, display, material, slot, dist, mask, name) \
+    {{Keeper, id, 0}, SmallArmorCategory(slot), true},
+#include "scaling/SmallArmorDefinitions.inc"
+#undef WAYFARER_SMALL_ARMOR
+};
+
 std::optional<std::uint32_t> ParseId(std::string_view value)
 {
     std::uint32_t id = 0;
@@ -56,7 +75,10 @@ Offer const* FindOffer(OfferKey key)
     if (found != std::end(Baseline) && found->key == key)
         return found;
     auto const shield = std::ranges::find(ExperimentalShields, key, &Offer::key);
-    return shield != std::end(ExperimentalShields) ? shield : nullptr;
+    if (shield != std::end(ExperimentalShields))
+        return shield;
+    auto const armor = std::ranges::find(ExperimentalArmor, key, &Offer::key);
+    return armor != std::end(ExperimentalArmor) ? armor : nullptr;
 }
 
 bool ValidRegistry(std::span<Offer const> offers)
@@ -130,10 +152,13 @@ std::optional<Availability> Availability::Load(Settings const& settings, Capabil
                     auto const found = std::ranges::find_if(Offers(), [&](Offer const& offer) {
                         return offer.key.merchant == merchant.id && offer.category == category;
                     });
-                    if (found != Offers().end() || (merchant.id == Keeper && category == "Shields"))
+                    auto const armor = std::ranges::find(ExperimentalArmor, category, &Offer::category);
+                    if (found != Offers().end() || (merchant.id == Keeper &&
+                        (category == "Shields" || armor != std::end(ExperimentalArmor))))
                     {
                         policy._category.emplace(std::pair{merchant.id,
-                            found == Offers().end() ? std::string_view("Shields") : found->category}, enabled);
+                            found != Offers().end() ? found->category :
+                            armor != std::end(ExperimentalArmor) ? armor->category : std::string_view("Shields")}, enabled);
                         recognized = true;
                     }
                     break;

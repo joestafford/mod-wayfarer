@@ -1,7 +1,17 @@
 #include "merchants/Availability.h"
 #include "economy/Economy.h"
 #include "heirlooms/ShieldPolicy.h"
+#include "scaling/SmallArmor.h"
+#include "scaling/AttributeScaling.h"
+#include "config/StartupConfig.h"
+#include "experience/ExperiencePolicy.h"
+#include "gear/Inspector.h"
+#include "gear/Dialogue.h"
+#include "gear/GossipSelection.h"
+#include "ScriptedGossip.h"
+#include "SpellMgr.h"
 
+#include "AccountMgr.h"
 #include "Chat.h"
 #include "Config.h"
 #include "DatabaseEnv.h"
@@ -10,12 +20,29 @@
 #include "Creature.h"
 #include "Log.h"
 #include "ItemTemplate.h"
+#include "Item.h"
 #include "ObjectMgr.h"
 #include "ScriptMgr.h"
+#include "World.h"
+#include "WorldSession.h"
 
 #include <algorithm>
 #include <set>
+#include <stdexcept>
 #include <string>
+
+#if __has_include("EquipmentExperience.h")
+#include "EquipmentExperience.h"
+#include "SpellAuraEffects.h"
+#endif
+
+#if __has_include("EquipmentAttributes.h")
+#include "EquipmentAttributes.h"
+#endif
+
+#if __has_include("EquipmentPreview.h")
+#include "EquipmentPreview.h"
+#endif
 
 namespace
 {
@@ -26,7 +53,116 @@ Availability Policy = Availability::Rejected();
 Economy Prices;
 bool EconomyValid = true;
 ShieldPolicy ShieldScaling;
+ExperiencePolicy EquipmentExperience;
+bool ExperienceValid = true;
+#if defined(ACORE_HAS_EQUIPMENT_EXPERIENCE_HOOK) && ACORE_HAS_EQUIPMENT_EXPERIENCE_HOOK == 1
+constexpr bool ExperienceCapability = true;
+#else
+constexpr bool ExperienceCapability = false;
+#endif
 bool ShieldsAcquirable = false;
+std::map<unsigned, StatCurve> PrototypeArmor;
+bool PrototypeGrantActive = false;
+bool AttributeGrantActive = false;
+std::map<unsigned, AttributeProfile> PrototypeAttributes;
+std::map<unsigned, StatCurve> AttributeArmor;
+constexpr std::string_view AttributePrefix = "Wayfarer.Attributes.";
+#if defined(ACORE_HAS_EQUIPMENT_ATTRIBUTE_HOOK) && ACORE_HAS_EQUIPMENT_ATTRIBUTE_HOOK == 1
+constexpr bool AttributeCapability = true;
+#else
+constexpr bool AttributeCapability = false;
+#endif
+bool SmallArmorVendorEnabled = false;
+bool SmallArmorAcquirable = false;
+
+bool MatchesSmallArmor(ItemTemplate const& item, SmallArmorItem const& definition)
+{
+    return item.Class == ITEM_CLASS_ARMOR && item.SubClass == definition.material &&
+        item.InventoryType == definition.slot && item.DisplayInfoID == definition.display &&
+        item.ScalingStatDistribution == definition.distribution && item.ScalingStatValue == definition.mask &&
+        item.Armor == 1 && item.Block == 0 && item.ArmorDamageModifier == 0;
+}
+AttributeProfile const* ActiveAttributeProfile(ItemTemplate const& proto)
+{
+    auto const profile = PrototypeAttributes.find(proto.ItemId);
+    auto const* definition = FindAttributeItem(proto.ItemId);
+    return profile != PrototypeAttributes.end() && definition && MatchesSmallArmor(proto, *definition) ?
+        &profile->second : nullptr;
+}
+
+#if defined(ACORE_HAS_EQUIPMENT_ATTRIBUTE_HOOK) && ACORE_HAS_EQUIPMENT_ATTRIBUTE_HOOK == 1
+std::optional<Acore::EquipmentAttributes::Stats> ResolvePrototypeAttributes(
+    Player const& player, ItemTemplate const& proto, uint8)
+{
+    auto const* profile = ActiveAttributeProfile(proto);
+    if (!profile)
+        return std::nullopt;
+
+    Acore::EquipmentAttributes::Stats result{};
+    unsigned index = 0;
+    for (auto const& value : profile->Evaluate(player.GetLevel()))
+        result[index++] = {static_cast<uint32>(value.type), static_cast<int32>(value.value)};
+    return result;
+}
+#endif
+
+void LoadPrototypeAttributes(Availability::Settings const& settings, unsigned armorMultiplier)
+{
+    bool enabled = false;
+    std::map<unsigned, unsigned> overrides;
+    for (auto const& [key, value] : settings)
+    {
+        if (!key.starts_with(AttributePrefix))
+            continue;
+        auto const setting = std::string_view(key).substr(AttributePrefix.size());
+        if (setting == "Experimental" && ReadSwitch(value, enabled))
+            continue;
+        constexpr std::string_view itemPrefix = "Item.", suffix = ".Multiplier";
+        if (setting.starts_with(itemPrefix) && setting.ends_with(suffix) &&
+            setting.size() > itemPrefix.size() + suffix.size())
+        {
+            auto const id = ParseUnsigned(setting.substr(itemPrefix.size(),
+                setting.size() - itemPrefix.size() - suffix.size()));
+            auto const multiplier = ParseUnsigned(value);
+            if (id && multiplier && overrides.emplace(*id, *multiplier).second)
+                continue;
+        }
+        LOG_ERROR("module", "Wayfarer attributes: invalid setting {}.", key);
+        return;
+    }
+    if (!enabled)
+        return;
+    if (!AttributeCapability)
+    {
+        LOG_ERROR("module", "Wayfarer attributes: experimental profiles require the attribute hook.");
+        return;
+    }
+    try
+    {
+        auto profiles = AttributeProfiles(overrides);
+        auto armor = SmallArmorCurves(armorMultiplier, AttributeItems());
+        PrototypeAttributes = std::move(profiles);
+        AttributeArmor = std::move(armor);
+    }
+    catch (std::invalid_argument const& error)
+    {
+        LOG_ERROR("module", "Wayfarer attributes: {}.", error.what());
+    }
+}
+
+constexpr uint32 GearSageEntry = 900006;
+bool InspectorEnabled = true;
+bool InspectorCommands = true;
+bool GearSageEnabled = false;
+bool DynamicGearDialogue = false;
+bool RecommendationsEnabled = true;
+bool CompareEquipped = true;
+bool IncludeFuture = true;
+unsigned MaximumRecommendations = 5;
+
+constexpr auto SelfSetupKey = "Wayfarer.Playtest.SelfSetupAccount";
+std::string SelfSetupAccount;
+uint32 SelfSetupAccountId = 0;
 
 #if defined(ACORE_HAS_ITEM_ARMOR_BLOCK_HOOK) && ACORE_HAS_ITEM_ARMOR_BLOCK_HOOK == 1
 constexpr bool ScalingCapability = true;
@@ -70,6 +206,8 @@ public:
     {
         if (FindShield(offer.item) && (inventoryEntry == 900001 || vendor->GetEntry() == 900001) && !ShieldsAcquirable)
             return false;
+        if (FindSmallArmor(offer.item) && (inventoryEntry == 900001 || vendor->GetEntry() == 900001) && !SmallArmorAcquirable)
+            return false;
         return Policy.DiagnosticOnly() || Policy.Resolve(vendor->GetEntry(), {inventoryEntry, offer.item, offer.ExtendedCost}).allowed;
     }
 };
@@ -102,21 +240,34 @@ public:
 };
 #endif
 
+std::optional<EquipmentStats> CustomArmorAndBlock(ItemTemplate const& proto, unsigned level, uint32 block)
+{
+    if (auto const curve = PrototypeArmor.find(proto.ItemId); curve != PrototypeArmor.end())
+        if (auto const* definition = FindSmallArmor(proto.ItemId); definition && MatchesSmallArmor(proto, *definition))
+            return EquipmentStats{curve->second.Evaluate(level), block};
+    if (auto const curve = AttributeArmor.find(proto.ItemId); curve != AttributeArmor.end())
+        if (auto const* definition = FindAttributeItem(proto.ItemId); definition && MatchesSmallArmor(proto, *definition))
+            return EquipmentStats{curve->second.Evaluate(level), block};
+
+    if (auto const* shield = FindShield(proto.ItemId); ShieldScaling.Active() && shield && MatchesShield(proto, *shield))
+        return ShieldScaling.Evaluate(shield->item, level);
+    return std::nullopt;
+}
+
 #if defined(ACORE_HAS_ITEM_ARMOR_BLOCK_HOOK) && ACORE_HAS_ITEM_ARMOR_BLOCK_HOOK == 1
 class WayfarerScalingScript final : public PlayerScript
 {
 public:
     WayfarerScalingScript() : PlayerScript("WayfarerScalingScript", {PLAYERHOOK_ON_ITEM_ARMOR_AND_BLOCK}) {}
 
-    void OnPlayerItemArmorAndBlock(Player const* player, ItemTemplate const* proto, uint8 /*slot*/,
+    void OnPlayerItemArmorAndBlock(Player const* player, ItemTemplate const* proto, uint8,
         uint32& armor, uint32& block) override
     {
-        auto const* shield = FindShield(proto->ItemId);
-        if (!ShieldScaling.Active() || !shield || !MatchesShield(*proto, *shield))
-            return;
-        auto const scaled = ShieldScaling.Evaluate(shield->item, player->GetLevel());
-        armor = scaled.armor;
-        block = scaled.block;
+        if (auto const scaled = CustomArmorAndBlock(*proto, player->GetLevel(), block))
+        {
+            armor = scaled->armor;
+            block = scaled->block;
+        }
     }
 };
 #endif
@@ -128,6 +279,53 @@ bool EnforcementActive()
     return Enhanced && !Policy.DiagnosticOnly();
 }
 
+std::string_view ExperienceHand(uint8 slot)
+{
+    if (slot == EQUIPMENT_SLOT_MAINHAND)
+        return "MainHand";
+    if (slot == EQUIPMENT_SLOT_OFFHAND)
+        return "OffHand";
+    return {};
+}
+
+#if defined(ACORE_HAS_EQUIPMENT_EXPERIENCE_HOOK) && ACORE_HAS_EQUIPMENT_EXPERIENCE_HOOK == 1
+std::optional<Acore::EquipmentExperience::Plan> ResolveEquipmentExperience(
+    Player const& player, Acore::EquipmentExperience::Source)
+{
+    if (!EquipmentExperience.Active())
+        return std::nullopt;
+
+    std::vector<EquippedExperienceItem> equipped;
+    std::vector<std::pair<ObjectGuid, uint32>> replaced;
+    for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+    {
+        auto const* item = player.GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+        if (!item)
+            continue;
+        auto const* entry = FindExperienceItem(item->GetEntry());
+        if (!entry)
+            continue;
+        if (!item->IsBroken() && player.CanUseAttackType(Player::GetAttackBySlot(slot)))
+            equipped.push_back({entry->id, ExperienceHand(slot)});
+        if (entry->spell && std::ranges::any_of(item->GetTemplate()->Spells, [entry](auto const& spell)
+            { return spell.SpellId == static_cast<int32>(entry->spell) && spell.SpellTrigger == ITEM_SPELLTRIGGER_ON_EQUIP; }))
+            replaced.emplace_back(item->GetGUID(), entry->spell);
+    }
+    auto const bonus = EquipmentExperience.Bonus(equipped);
+    if (!bonus && replaced.empty())
+        return std::nullopt;
+
+    return Acore::EquipmentExperience::Plan{
+        [caster = player.GetGUID(), replaced = std::move(replaced)](AuraEffect const* effect)
+        {
+            auto const* aura = effect->GetBase();
+            return aura->GetCasterGUID() != caster ||
+                std::ranges::find(replaced, std::pair{aura->GetCastItemGUID(), aura->GetId()}) == replaced.end();
+        }, bonus
+    };
+}
+#endif
+
 class WayfarerWorldScript final : public WorldScript
 {
 public:
@@ -138,11 +336,60 @@ public:
         if (reload)
             return;
 
+        auto readGearSwitch = [](char const* key, bool fallback)
+        {
+            bool enabled = false;
+            if (ReadSwitch(sConfigMgr->GetOption<std::string>(key, fallback ? "1" : "0", false), enabled))
+                return enabled;
+            LOG_ERROR("module", "Wayfarer gear: invalid boolean {}.", key);
+            return false;
+        };
+        InspectorEnabled = readGearSwitch("Wayfarer.GearInspector.Enable", true);
+        InspectorCommands = readGearSwitch("Wayfarer.GearInspector.Commands.Enable", true);
+        GearSageEnabled = readGearSwitch("Wayfarer.GearSage.Enable", false);
+        DynamicGearDialogue = readGearSwitch("Wayfarer.GearSage.Dialogue.Experimental", false);
+        RecommendationsEnabled = readGearSwitch("Wayfarer.GearSage.Recommendations.Enable", true);
+        CompareEquipped = readGearSwitch("Wayfarer.GearSage.Recommendations.CompareEquipped", true);
+        IncludeFuture = readGearSwitch("Wayfarer.GearSage.Recommendations.IncludeFutureEquipment", true);
+        auto const maximum = ParseUnsigned(sConfigMgr->GetOption<std::string>(
+            "Wayfarer.GearSage.Recommendations.MaximumResults", "5", false));
+        MaximumRecommendations = maximum && *maximum >= 1 && *maximum <= 5 ? *maximum : 5;
+
+        SelfSetupAccount = sConfigMgr->GetOption<std::string>(SelfSetupKey, "", false);
+
+        bool const offersValid = ReadSwitch(
+            sConfigMgr->GetOption<std::string>("Wayfarer.SmallArmor.VendorOffers", "0", false), SmallArmorVendorEnabled);
+        if (!offersValid)
+            LOG_ERROR("module", "Wayfarer small armor vendor configuration rejected: expected 0 or 1.");
+        bool armorEnable = false;
+        bool const armorSwitchValid = ReadSwitch(
+            sConfigMgr->GetOption<std::string>("Wayfarer.SmallArmor.Experimental", "0", false), armorEnable);
+        auto const multiplier = ParseUnsigned(
+            sConfigMgr->GetOption<std::string>("Wayfarer.SmallArmor.ArmorMultiplier", "1000", false));
+        if (!armorSwitchValid || !multiplier)
+            LOG_ERROR("module", "Wayfarer small armor configuration rejected: expected 0/1 and an integer armor multiplier.");
+        else if (armorEnable && ScalingCapability)
+        {
+            try
+            {
+                PrototypeArmor = SmallArmorCurves(*multiplier);
+            }
+            catch (std::invalid_argument const& error)
+            {
+                LOG_ERROR("module", "Wayfarer small armor: {}", error.what());
+            }
+        }
+        else if (armorEnable)
+            LOG_ERROR("module", "Wayfarer small armor requires the armor/block hook.");
+
         Availability::Settings values;
         auto keys = sConfigMgr->GetKeysByString("Wayfarer.");
         std::ranges::sort(keys);
         for (auto const& key : keys)
             values.emplace_back(key, sConfigMgr->GetOption<std::string>(key, "", false));
+
+        if (multiplier && ScalingCapability)
+            LoadPrototypeAttributes(values, *multiplier);
 
         std::vector<std::string> scalingErrors;
         auto scaling = ShieldPolicy::Load(values, ScalingCapability, scalingErrors);
@@ -159,8 +406,16 @@ public:
         if (!EconomyValid)
             LOG_ERROR("module", "Wayfarer: economy configuration rejected. Native prices remain active.");
 
+        std::vector<std::string> experienceErrors;
+        auto experience = ExperiencePolicy::Load(values, experienceErrors, ExperienceCapability);
+        ExperienceValid = experience.has_value();
+        EquipmentExperience = experience.value_or(ExperiencePolicy{});
+        for (auto const& error : experienceErrors)
+            LOG_ERROR("module", "Wayfarer XP: {}. Native experience remains active.", error);
+
         std::erase_if(values, [](auto const& entry) { return entry.first.starts_with("Wayfarer.Economy.") ||
-            entry.first.starts_with("Wayfarer.Scaling."); });
+            entry.first.starts_with("Wayfarer.Scaling.") || entry.first.starts_with(ExperiencePrefix) || entry.first.starts_with("Wayfarer.SmallArmor.") || entry.first.starts_with(AttributePrefix) || entry.first.starts_with("Wayfarer.GearInspector.") ||
+            entry.first.starts_with("Wayfarer.GearSage.") || entry.first == SelfSetupKey; });
         std::vector<std::string> errors;
         auto policy = Availability::Load(values, CoreCapability, errors);
         for (auto const& error : errors)
@@ -178,6 +433,98 @@ public:
     }
 
     void OnStartup() override
+    {
+#if defined(ACORE_HAS_EQUIPMENT_EXPERIENCE_HOOK) && ACORE_HAS_EQUIPMENT_EXPERIENCE_HOOK == 1
+        if (EquipmentExperience.Active() && !Acore::EquipmentExperience::RegisterProvider(ResolveEquipmentExperience))
+        {
+            EquipmentExperience = ExperiencePolicy{};
+            ExperienceValid = false;
+            LOG_ERROR("module", "Wayfarer XP: another equipment XP provider is already registered.");
+        }
+#endif
+        if (!SelfSetupAccount.empty())
+        {
+            SelfSetupAccountId = AccountMgr::GetId(SelfSetupAccount);
+            if (!SelfSetupAccountId)
+                LOG_ERROR("module", "Wayfarer: the configured playtest setup account does not exist.");
+        }
+        if (!PrototypeArmor.empty())
+        {
+            auto exists = WorldDatabase.Query("SELECT COUNT(*) FROM information_schema.TABLES "
+                "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='wayfarer_small_armor'");
+            if (exists && exists->Fetch()[0].Get<uint64>() == 1)
+            {
+                auto ledger = WorldDatabase.Query("SELECT COUNT(*) FROM wayfarer_small_armor WHERE id=1 AND active=1");
+                PrototypeGrantActive = ledger && ledger->Fetch()[0].Get<uint64>() == 1;
+            }
+        }
+
+#if defined(ACORE_HAS_EQUIPMENT_ATTRIBUTE_HOOK) && ACORE_HAS_EQUIPMENT_ATTRIBUTE_HOOK == 1
+        if (!PrototypeAttributes.empty())
+        {
+            if (!Acore::EquipmentAttributes::RegisterProvider(ResolvePrototypeAttributes))
+            {
+                PrototypeAttributes.clear();
+                AttributeArmor.clear();
+                LOG_ERROR("module", "Wayfarer attributes: another provider was registered.");
+            }
+            else
+            {
+                auto exists = WorldDatabase.Query("SELECT COUNT(*) FROM information_schema.TABLES "
+                    "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='wayfarer_attribute_prototypes'");
+                if (exists && exists->Fetch()[0].Get<uint64>() == 1)
+                {
+                    auto ledger = WorldDatabase.Query("SELECT COUNT(*) FROM wayfarer_attribute_prototypes WHERE id=1 AND active=1");
+                    AttributeGrantActive = ledger && ledger->Fetch()[0].Get<uint64>() == 1;
+                }
+            }
+        }
+#endif
+        RegisterShieldOffers();
+        RegisterSmallArmorOffers();
+    }
+
+private:
+    void RegisterSmallArmorOffers()
+    {
+        if (!SmallArmorVendorEnabled || PrototypeArmor.empty() || !EnforcementActive() ||
+            !Policy.MerchantStatus(900001).allowed)
+            return;
+        auto exists = WorldDatabase.Query("SELECT COUNT(*) FROM information_schema.TABLES "
+            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='wayfarer_small_armor_expansion'");
+        if (!exists || exists->Fetch()[0].Get<uint64>() != 1)
+            return;
+        auto ledger = WorldDatabase.Query("SELECT COUNT(*) FROM wayfarer_small_armor_expansion WHERE id=1 AND active=1");
+        if (!ledger || ledger->Fetch()[0].Get<uint64>() != 1)
+            return;
+        auto const* current = sObjectMgr->GetNpcVendorItemList(900001);
+        unsigned const expected = 71 + (ShieldsAcquirable ? Shields().size() : 0);
+        if (!current || current->GetItemCount() != expected || expected + SmallArmorItems().size() > MAX_VENDOR_ITEMS)
+            return;
+        std::set<OfferKey> verified;
+        for (uint32 slot = 0; slot < current->GetItemCount(); ++slot)
+        {
+            auto const* row = current->GetItem(slot);
+            if (!row || FindSmallArmor(row->item) || (!ShieldsAcquirable && FindShield(row->item)))
+                return;
+            OfferKey const key{900001, row->item, row->ExtendedCost};
+            if (!FindOffer(key) || !verified.insert(key).second)
+                return;
+        }
+        for (auto const& definition : SmallArmorItems())
+        {
+            auto const* item = sObjectMgr->GetItemTemplate(definition.item);
+            if (!item || !MatchesSmallArmor(*item, definition) ||
+                !sScalingStatDistributionStore.LookupEntry(definition.distribution))
+                return;
+        }
+        for (auto const& definition : SmallArmorItems())
+            sObjectMgr->AddVendorItem(900001, definition.item, 0, 0, 0, false);
+        SmallArmorAcquirable = true;
+        LOG_INFO("module", "Wayfarer: {} experimental small armor offers registered.", SmallArmorItems().size());
+    }
+
+    void RegisterShieldOffers()
     {
         if (!ShieldScaling.Active() || !EnforcementActive() || !Policy.MerchantStatus(900001).allowed)
             return;
@@ -414,6 +761,196 @@ bool ScalingItem(ChatHandler* handler, uint32 id, uint32 level)
     return true;
 }
 
+bool ExperienceStatus(ChatHandler* handler)
+{
+    auto const mode = EquipmentExperience.Mode();
+    auto const* policy = mode == ExperienceMode::Native ? "Native" :
+        mode == ExperienceMode::Disabled ? "Disabled" : "Configured";
+    handler->PSendSysMessage("Wayfarer XP | runtime {} | replacement capability {} | policy {}{} | cap {}%",
+        EquipmentExperience.Active() ? policy : "Native", ExperienceCapability ? "available" : "unavailable",
+        ExperienceValid ? policy : "rejected", EquipmentExperience.DiagnosticOnly() ? " preview" : "",
+        EquipmentExperience.Cap());
+    handler->PSendSysMessage("Native item definitions: spell 57353 = 10%, spell 71354 = 5%, kill and quest auras. Live stacking and progression compatibility require gameplay validation.");
+    return true;
+}
+
+bool ExperienceItemStatus(ChatHandler* handler, uint32 id)
+{
+    if (auto const* item = FindExperienceItem(id))
+    {
+        auto const contribution = EquipmentExperience.Resolve(*item);
+        handler->PSendSysMessage("XP item {} | {} / {} / profile {} | baseline spell {} | item preview {}% ({})",
+            id, item->category, item->slot, item->profile, item->spell, contribution.percent, contribution.origin);
+    }
+    else
+        handler->PSendSysMessage("Item {} is outside the managed XP registry.", id);
+    return true;
+}
+
+bool ExperienceEquipment(ChatHandler* handler)
+{
+    auto const* player = handler->getSelectedPlayerOrSelf();
+    if (!player)
+    {
+        handler->PSendSysMessage("Select an online player or run this command in game.");
+        return true;
+    }
+
+    std::vector<EquippedExperienceItem> equipped;
+    for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+    {
+        auto const* item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+        if (!item || item->IsBroken())
+            continue;
+        auto const* entry = FindExperienceItem(item->GetEntry());
+        if (!entry)
+            continue;
+        if (!player->CanUseAttackType(Player::GetAttackBySlot(slot)))
+            continue;
+        auto const hand = ExperienceHand(slot);
+        equipped.push_back({entry->id, hand});
+        auto const contribution = EquipmentExperience.Resolve(*entry, hand);
+        handler->PSendSysMessage("Equipment slot {} | item {} | preview {}% ({})",
+            slot, entry->id, contribution.percent, contribution.origin);
+    }
+    if (EquipmentExperience.Mode() == ExperienceMode::Configured)
+        handler->PSendSysMessage("Calculated configured bonus {}% after cap. Runtime replacement {}.",
+            EquipmentExperience.Bonus(equipped), EquipmentExperience.Active() ? "active" : "inactive");
+    else
+        handler->PSendSysMessage("Item previews do not measure active aura stacking or awarded XP.");
+    return true;
+}
+
+Player* SelfSetupPlayer(ChatHandler* handler)
+{
+    auto* session = handler->GetSession();
+    if (session && SelfSetupAccountId && session->GetAccountId() == SelfSetupAccountId)
+        return session->GetPlayer();
+
+    handler->SendSysMessage("Self setup is unavailable for this account.");
+    return nullptr;
+}
+
+bool SelfMoney(ChatHandler* handler, uint32 copper)
+{
+    auto* player = SelfSetupPlayer(handler);
+    if (!player)
+        return true;
+
+    if (!copper || copper > MAX_MONEY_AMOUNT || player->GetMoney() > MAX_MONEY_AMOUNT - copper)
+    {
+        handler->SendSysMessage("Specify a positive copper amount within the money cap.");
+        return true;
+    }
+
+    if (player->ModifyMoney(static_cast<int32>(copper)))
+        handler->PSendSysMessage("Added {} copper to your character.", copper);
+    return true;
+}
+
+bool SelfLevel(ChatHandler* handler, uint32 level)
+{
+    auto* player = SelfSetupPlayer(handler);
+    if (!player)
+        return true;
+
+    auto const maximum = std::min<uint32>(DEFAULT_MAX_LEVEL, sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL));
+    if (!level || level > maximum)
+    {
+        handler->PSendSysMessage("Specify a character level from 1 to {}.", maximum);
+        return true;
+    }
+
+    if (level != player->GetLevel())
+    {
+        player->GiveLevel(static_cast<uint8>(level));
+        player->InitTalentForLevel();
+        player->SetUInt32Value(PLAYER_XP, 0);
+    }
+    handler->PSendSysMessage("Your character is level {}.", player->GetLevel());
+    return true;
+}
+
+bool SmallArmorStatus(ChatHandler* handler, uint32 item, uint32 level)
+{
+    auto const* definition = FindSmallArmor(item);
+    auto const* proto = sObjectMgr->GetItemTemplate(item);
+    auto const curve = PrototypeArmor.find(item);
+    if (!definition || !proto || !MatchesSmallArmor(*proto, *definition) || level < 1 || level > 80)
+    {
+        handler->SendSysMessage("Specify an installed prototype and level 1–80.");
+        return true;
+    }
+    auto const armor = curve == PrototypeArmor.end() ? proto->Armor : curve->second.Evaluate(level);
+    handler->PSendSysMessage("Prototype {} at level {} | expected armor {} | static armor {} | DBC distribution {} mask {} | grants {}",
+        item, level, armor, proto->Armor, definition->distribution, definition->mask,
+        PrototypeGrantActive ? "active" : "inactive");
+    auto const* distribution = sScalingStatDistributionStore.LookupEntry(definition->distribution);
+    auto const* values = distribution ?
+        sScalingStatValuesStore.LookupEntry(std::min(level, distribution->MaxLevel)) : nullptr;
+    if (values)
+    {
+        auto const budget = values->getssdMultiplier(definition->mask);
+        handler->PSendSysMessage("Native attribute budget {}", budget);
+        for (unsigned index = 0; index < 10; ++index)
+            if (distribution->StatMod[index] >= 0)
+                handler->PSendSysMessage("Stat {} | expected {}", distribution->StatMod[index],
+                    budget * distribution->Modifier[index] / 10000);
+    }
+    return true;
+}
+
+bool GrantSmallArmor(ChatHandler* handler, uint32 item)
+{
+    auto* player = handler->getSelectedPlayerOrSelf();
+    auto const* definition = FindSmallArmor(item);
+    auto const* proto = sObjectMgr->GetItemTemplate(item);
+    if (!player || (item < 910804 ? !PrototypeGrantActive : !SmallArmorAcquirable) || !definition || !proto || !MatchesSmallArmor(*proto, *definition))
+    {
+        handler->SendSysMessage("Select a player and an active prototype.");
+        return true;
+    }
+    if (player->AddItem(item, 1))
+        handler->PSendSysMessage("Granted prototype {}.", item);
+    return true;
+}
+
+bool AttributeStatus(ChatHandler* handler, uint32 item, uint32 level)
+{
+    auto const profile = PrototypeAttributes.find(item);
+    auto const* definition = FindAttributeItem(item);
+    auto const* proto = sObjectMgr->GetItemTemplate(item);
+    if (!definition || !proto || !MatchesSmallArmor(*proto, *definition) ||
+        profile == PrototypeAttributes.end() || level < 1 || level > 80)
+    {
+        handler->SendSysMessage("Specify an installed active attribute prototype and level 1–80.");
+        return true;
+    }
+
+    handler->PSendSysMessage("Attribute prototype {} at level {} | expected armor {} | tooltip armor {} | grants {}",
+        item, level, AttributeArmor.at(item).Evaluate(level), proto->Armor, AttributeGrantActive ? "active" : "inactive");
+    for (auto const& value : profile->second.Evaluate(level))
+        handler->PSendSysMessage("Stat {} | expected {}", static_cast<unsigned>(value.type), value.value);
+    return true;
+}
+
+bool GrantAttributePrototype(ChatHandler* handler, uint32 item)
+{
+    auto* player = handler->getSelectedPlayerOrSelf();
+    auto const* definition = FindAttributeItem(item);
+    auto const* proto = sObjectMgr->GetItemTemplate(item);
+    if (!player || !AttributeGrantActive || !definition || !proto || !MatchesSmallArmor(*proto, *definition))
+    {
+        handler->SendSysMessage("Select a player and an active attribute prototype.");
+        return true;
+    }
+    if (player->AddItem(item, 1))
+        handler->PSendSysMessage("Granted attribute prototype {}.", item);
+    return true;
+}
+
+#include "gear/InspectorRuntime.inc"
+
 class WayfarerCommands final : public CommandScript
 {
 public:
@@ -422,11 +959,24 @@ public:
     ChatCommandTable GetCommands() const override
     {
         static ChatCommandTable const commands{
+            {"equipped", EquippedGear, SEC_PLAYER, Console::No},
+            {"recommend", RecommendGear, SEC_PLAYER, Console::No},
+            {"inspect", InspectGear, SEC_PLAYER, Console::Yes},
+            {"compare", CompareGear, SEC_PLAYER, Console::Yes},
+            {"self-money", SelfMoney, SEC_PLAYER, Console::No},
+            {"self-level", SelfLevel, SEC_PLAYER, Console::No},
+            {"attributes", AttributeStatus, SEC_ADMINISTRATOR, Console::Yes},
+            {"attribute-grant", GrantAttributePrototype, SEC_ADMINISTRATOR, Console::No},
+            {"prototype", SmallArmorStatus, SEC_ADMINISTRATOR, Console::Yes},
+            {"prototype-grant", GrantSmallArmor, SEC_ADMINISTRATOR, Console::No},
             {"status", Status, SEC_ADMINISTRATOR, Console::Yes},
             {"merchants", ListMerchants, SEC_ADMINISTRATOR, Console::Yes},
             {"inventory", Inventory, SEC_ADMINISTRATOR, Console::Yes},
             {"item", ItemStatus, SEC_ADMINISTRATOR, Console::Yes},
             {"heirlooms", HeirloomStatus, SEC_ADMINISTRATOR, Console::Yes},
+            {"xp", ExperienceStatus, SEC_ADMINISTRATOR, Console::Yes},
+            {"xp-item", ExperienceItemStatus, SEC_ADMINISTRATOR, Console::Yes},
+            {"xp-equipment", ExperienceEquipment, SEC_ADMINISTRATOR, Console::No},
             {"scaling", ScalingStatus, SEC_ADMINISTRATOR, Console::Yes},
             {"scaling-item", ScalingItem, SEC_ADMINISTRATOR, Console::Yes},
             {"economy", EconomyStatus, SEC_ADMINISTRATOR, Console::Yes},
@@ -443,6 +993,7 @@ void Addmod_wayfarerScripts()
 {
     new WayfarerWorldScript();
     new WayfarerCommands();
+    new WayfarerGearSage();
 #if defined(ACORE_HAS_ITEM_ARMOR_BLOCK_HOOK) && ACORE_HAS_ITEM_ARMOR_BLOCK_HOOK == 1
     new WayfarerScalingScript();
 #endif

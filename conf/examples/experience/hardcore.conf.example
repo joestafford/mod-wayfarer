@@ -1,0 +1,5 @@
+# Optional startup overlay. Contains equipment XP settings only.
+# Diagnostic preview only. Runtime XP remains native.
+Wayfarer.Heirlooms.XP.Enable = 1
+Wayfarer.Heirlooms.XP.Mode = Disabled
+Wayfarer.Heirlooms.XP.DiagnosticOnly = 1

@@ -104,7 +104,7 @@ def main():
 
     assert len(result) == 71 and sum(row["id"] >= 910000 for row in result) == 33
     xp = {key: {"effect": row[71:74], "base_points": row[80:83],
-                "aura": row[95:98], "stack_amount": row[49]} for key, row in spells.items()}
+                "aura": row[95:98], "stack_amount": row[49], "passive": bool(row[4] & 0x40)} for key, row in spells.items()}
     print('{"items": [')
     print(",\n".join("  " + json.dumps(item) for item in result))
     print('], "xp_spells": ' + json.dumps(xp) + '}')

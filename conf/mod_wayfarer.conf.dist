@@ -24,3 +24,27 @@ Wayfarer.Economy.Default.Mode = Preserve
 # Shields are preview-only by default. Activation also needs the optional hooks.
 Wayfarer.Scaling.DiagnosticOnly = 0
 Wayfarer.Scaling.Experimental = 0
+
+#
+# Native is the default. Disabled and Configured require the optional XP hook
+# for runtime replacement. Use DiagnosticOnly = 1 to preview without changes.
+#
+Wayfarer.Heirlooms.XP.Enable = 1
+Wayfarer.Heirlooms.XP.Mode = Native
+Wayfarer.Heirlooms.XP.DiagnosticOnly = 0
+Wayfarer.Heirlooms.XP.MaximumBonusPercent = 55
+
+# Enhanced only. GM-only generalized item attributes for the five staged prototypes.
+Wayfarer.Attributes.Experimental = 0
+# Optional per-template attribute budget factor in thousandths, range 0–2000.
+# Wayfarer.Attributes.Item.910830.Multiplier = 1000
+
+# Read-only gear tools. The Gear Sage also needs its separate local migration.
+Wayfarer.GearInspector.Enable = 1
+Wayfarer.GearInspector.Commands.Enable = 1
+Wayfarer.GearSage.Enable = 0
+Wayfarer.GearSage.Dialogue.Experimental = 0
+Wayfarer.GearSage.Recommendations.Enable = 1
+Wayfarer.GearSage.Recommendations.MaximumResults = 5
+Wayfarer.GearSage.Recommendations.IncludeFutureEquipment = 1
+Wayfarer.GearSage.Recommendations.CompareEquipped = 1

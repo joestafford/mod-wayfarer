@@ -1,0 +1,81 @@
+diff --git a/src/server/game/Entities/Player/EquipmentAttributes.h b/src/server/game/Entities/Player/EquipmentAttributes.h
+new file mode 100644
+--- /dev/null
++++ b/src/server/game/Entities/Player/EquipmentAttributes.h
+@@ -0,0 +1,33 @@
++#ifndef ACORE_EQUIPMENT_ATTRIBUTES_H
++#define ACORE_EQUIPMENT_ATTRIBUTES_H
++#include "Define.h"
++#include <array>
++#include <optional>
++
++#define ACORE_HAS_EQUIPMENT_ATTRIBUTE_HOOK 1
++
++class Player;
++struct ItemTemplate;
++
++namespace Acore::EquipmentAttributes
++{
++struct Stat
++{
++    uint32 type = 0;
++    int32 value = 0;
++};
++
++using Stats = std::array<Stat, 10>;
++using Provider = std::optional<Stats> (*)(Player const&, ItemTemplate const&, uint8);
++inline Provider Resolve = nullptr;
++
++inline bool RegisterProvider(Provider provider)
++{
++    if (!provider || Resolve)
++        return false;
++    Resolve = provider;
++    return true;
++}
++}
++
++#endif
+diff --git a/src/server/game/Entities/Player/Player.cpp b/src/server/game/Entities/Player/Player.cpp
+--- a/src/server/game/Entities/Player/Player.cpp
++++ b/src/server/game/Entities/Player/Player.cpp
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include "Player.h"
++#include "EquipmentAttributes.h"
+ #include "AccountMgr.h"
+ #include "AchievementMgr.h"
+ #include "AreaDefines.h"
+@@ -6835,12 +6836,21 @@
+     if (only_level_scale && !ssv)
+         return;
+ 
++    static_assert(MAX_ITEM_PROTO_STATS == Acore::EquipmentAttributes::Stats{}.size());
++    auto const replacement = Acore::EquipmentAttributes::Resolve ?
++        Acore::EquipmentAttributes::Resolve(*this, *proto, slot) : std::nullopt;
++
+     for (uint8 i = 0; i < MAX_ITEM_PROTO_STATS; ++i)
+     {
+         uint32 statType = 0;
+         int32  val = 0;
+         // If set ScalingStatDistribution need get stats and values from it
+-        if (ssv)
++        if (replacement)
++        {
++            statType = (*replacement)[i].type;
++            val = (*replacement)[i].value;
++        }
++        else if (ssv)
+         {
+             if (ssd)
+             {
+@@ -7026,7 +7036,7 @@
+     }
+ 
+     // Apply Spell Power from ScalingStatValue if set
+-    if (ssv)
++    if (ssv && !replacement)
+         if (int32 spellbonus = ssv->getSpellBonus(ScalingStatValue))
+             ApplySpellPowerBonus(spellbonus, apply);
+ 

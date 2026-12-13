@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+box=wayfarer-phase3-build
+umask 077
+temporary=$(mktemp "$WAYFARER_STATE/bin/.worldserver.XXXXXX")
+staging=''
+cleanup() {
+    rm -f "$temporary"
+    if [[ -n $staging ]]; then
+        docker exec "$box" rm -rf -- "$staging" >/dev/null 2>&1 || true
+    fi
+}
+trap cleanup EXIT
+docker start "$box" >/dev/null
+staging=$(docker exec "$box" mktemp -d /tmp/wayfarer-rebuild-src.XXXXXX)
+docker cp "$repo/src" "$box:$staging/"
+docker exec "$box" bash -ec '
+    source_dir=/core/modules/mod-wayfarer/src
+    mv "$source_dir" "$1/previous"
+    if ! mv "$1/src" "$source_dir"; then
+        mv "$1/previous" "$source_dir"
+        exit 1
+    fi
+' bash "$staging"
+docker exec -i "$box" bash -s < "$here/build-in-container"
+docker cp "$box:/tmp/worldserver-playtest" "$temporary"
+chmod 700 "$temporary"
+mv -f "$temporary" "$WAYFARER_STATE/bin/worldserver"
+echo 'Rebuilt the local worldserver. Run realm restart to activate it.'

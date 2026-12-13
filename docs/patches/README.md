@@ -29,3 +29,29 @@ Apply the [gold quote patch](vendor-gold-quote.patch) after the vendor authoriza
 ## Experimental item armor and block extension
 
 The [scaling patch](item-armor-and-block.patch) applies independently on the pinned revision, and also after both vendor patches. It exposes `ACORE_HAS_ITEM_ARMOR_BLOCK_HOOK=1`. Use `git apply --check` and a full rebuild. In combined builds reverse the scaling patch first. It adjusts native armor/block values at a single calculation boundary and installs neither templates nor offers.
+
+
+## Equipment experience extension
+
+Apply [equipment-experience.patch](equipment-experience.patch) independently
+at the pinned core revision using `git apply --check` in staging. It changes the
+two existing XP aura calculation sites and adds a single-provider header.
+It does not change the core script ABI. Rebuild the two affected core
+translation units and Wayfarer together, or use a clean CMake build. The
+runtime detection marker is `ACORE_HAS_EQUIPMENT_EXPERIENCE_HOOK=1`. Run
+`python3 tools/check_experience_hook.py <staging-core>` to verify source order.
+See the [XP contract](../EXPERIENCE.md#policy-and-replacement-boundary).
+
+Apply [equipment-attributes.patch](equipment-attributes.patch) in the Enhanced
+build for Phase 7B.2A. It adds a generic provider for replacing item stat rows
+inside the native item modifier lifecycle. Wayfarer's prototype armor also
+requires the armor and block patch. Apply and rebuild in a separate working
+copy or disposable build container. Shipped configurations disable prototypes.
+
+[Equipment preview](equipment-preview.patch) extracts the pinned native DBC
+stat and primary weapon damage formulas into read-only helpers shared by
+runtime and the Gear Inspector. Apply after the existing Enhanced patches.
+
+[Dynamic NPC dialogue](dynamic-npc-dialogue.patch) adds the opt-in, player-local
+ordinary-text protocol path. The Sage's existing fallback works without the
+patch. See [protocol notes and client gates](../DYNAMIC_NPC_DIALOGUE.md).

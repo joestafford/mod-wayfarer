@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS wayfarer_small_armor (
+    id TINYINT UNSIGNED PRIMARY KEY,
+    active BOOLEAN NOT NULL
+) ENGINE=InnoDB;

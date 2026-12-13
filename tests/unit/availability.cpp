@@ -30,6 +30,17 @@ int main()
     auto defaults = Load({});
     assert(Merchants().size() == 5 && Offers().size() == 311 && ValidRegistry(Offers()));
 
+    OfferKey const bracers{900001, 910800, 0};
+    assert(defaults.Resolve(900001, bracers).allowed);
+    assert(!FindOffer({900001, 910800, 1}));
+    assert(!Load({{"Wayfarer.Heirlooms.Category.Wrists.Enable", "0"}}).Resolve(900001, bracers).allowed);
+    assert(!Load({{"Wayfarer.Inventory.Item.910800.Enable", "0"}}).Resolve(900001, bracers).allowed);
+    auto override = Load({{"Wayfarer.Heirlooms.Category.Wrists.Enable", "0"},
+        {"Wayfarer.Inventory.Offer.900001.910800.0.Enable", "1"}});
+    assert(override.Resolve(900001, bracers).allowed);
+    auto merchantClosed = Load({{"Wayfarer.Merchants.Legacies.Enable", "0"},
+        {"Wayfarer.Inventory.Offer.900001.910800.0.Enable", "1"}});
+    assert(!merchantClosed.Resolve(900001, bracers).allowed);
     std::array<std::ptrdiff_t, 5> const counts{71, 37, 31, 101, 71};
     for (std::size_t i = 0; i < counts.size(); ++i)
     {

@@ -1,0 +1,68 @@
+name: wayfarer-development
+services:
+  db:
+    image: mysql:8.4.13
+    stop_grace_period: 45s
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /secrets/mysql-root
+    command: [--local-infile=OFF, --mysqlx=OFF, --event-scheduler=OFF]
+    volumes:
+      - mysql:/var/lib/mysql
+      - ${WAYFARER_STATE:?}/secrets/mysql-root:/secrets/mysql-root:ro
+    networks: [database]
+    healthcheck:
+      test: [CMD-SHELL, 'MYSQL_PWD="$$(cat /secrets/mysql-root)" mysql -uroot -Nse "SELECT 1" >/dev/null']
+      interval: 5s
+      timeout: 3s
+      retries: 60
+  auth:
+    stop_grace_period: 20s
+    image: ${WAYFARER_RUNTIME_IMAGE:-wayfarer-phase3-local:smoke}
+    restart: unless-stopped
+    entrypoint: [/realm/bin/authserver, -c, /usr/local/etc/authserver.conf]
+    working_dir: /realm
+    depends_on:
+      db: {condition: service_healthy}
+    ports:
+      - '${WAYFARER_LISTEN_IP:-127.0.0.1}:3724:3724'
+    healthcheck:
+      test: [CMD, bash, -c, '</dev/tcp/127.0.0.1/3724']
+      interval: 3s
+      timeout: 2s
+      retries: 20
+    volumes:
+      - ${WAYFARER_STATE:?}/bin:/realm/bin:ro
+      - ${WAYFARER_STATE:?}/config:/usr/local/etc:ro
+    networks: [database, client]
+  world:
+    stop_grace_period: 45s
+    image: ${WAYFARER_RUNTIME_IMAGE:-wayfarer-phase3-local:smoke}
+    restart: unless-stopped
+    entrypoint: [/realm/bin/worldserver, -c, /usr/local/etc/worldserver.conf]
+    working_dir: /realm
+    stdin_open: true
+    tty: true
+    depends_on:
+      db: {condition: service_healthy}
+      auth: {condition: service_healthy}
+    ports:
+      - '${WAYFARER_LISTEN_IP:-127.0.0.1}:8085:8085'
+    volumes:
+      - ${WAYFARER_STATE:?}/bin:/realm/bin:ro
+      - ${WAYFARER_STATE:?}/config:/usr/local/etc:ro
+      - ${WAYFARER_CLIENT_DATA:?}:/client-data:ro
+    networks: [database, client]
+  maintenance:
+    image: ${WAYFARER_RUNTIME_IMAGE:-wayfarer-phase3-local:smoke}
+    profiles: [maintenance]
+    entrypoint: [/tmp/mysql-testing/bin/python]
+    volumes:
+      - ${WAYFARER_REPO:?}:/source:ro
+      - ${WAYFARER_STATE:?}/secrets/adoption.cnf:/secrets/client.cnf:ro
+    networks: [database]
+networks:
+  database: {internal: true}
+  client: {}
+volumes:
+  mysql: {}

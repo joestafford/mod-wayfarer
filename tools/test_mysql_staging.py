@@ -14,13 +14,15 @@ import time
 
 import migrate_baseline as migration
 from migrate_shields import migrate_shields
+from migrate_gear_sage import ENTRY as SAGE_ENTRY, GUID as SAGE_GUID, migrate as migrate_gear_sage
+from migrate_small_armor import migrate as migrate_small_armor
 
 
 CORE_SHA = "45aabaa60ce2ec7f545a01ca5f5cc85ebcc958b8"
 DATABASE = "wayfarer_staging"
 CHARACTERS = "wayfarer_staging_characters"
 BASE_TABLES = (*migration.SCOPES, "creature_template_addon", "creature_addon",
-               "creature_model_info", "creature_equip_template")
+               "creature_model_info", "creature_equip_template", "game_event_creature", "pool_creature", "spawn_group")
 REFERENCE_FILES = ("01_creature_template", "02_creature_template_model", "04_creature_spawns",
                    "06_npc_vendor", "07_custom_item_template")
 
@@ -244,6 +246,147 @@ def run_cases(mysql, container, connector_options, reference):
     assert execute("SELECT COUNT(*) FROM item_template WHERE entry BETWEEN 910700 AND 910703") == [(4,)]
     assert ownership() == shield_owner
     print("Experimental shield migration passed dry run, collision, repeat, and ownership-preserving retirement.")
+
+
+    def small_armor(apply=False, retire=False):
+        with mysql.connect(**connector_options) as connection, connection.cursor() as cursor:
+            return migrate_small_armor(connection, cursor, apply, retire)
+
+    assert small_armor() == "Small armor dry run passed"
+    load_sql(container, Path(__file__).with_name("create_small_armor_ledger.sql").read_bytes())
+    execute("INSERT INTO item_template (entry) VALUES (910800)")
+    try:
+        small_armor(apply=True)
+    except migration.MigrationError as error:
+        assert "small armor templates differs" in str(error)
+    else:
+        raise AssertionError("Small armor identifier collision accepted")
+    execute("DELETE FROM item_template WHERE entry=910800")
+    assert small_armor(apply=True).startswith("Small armor state committed")
+    assert small_armor(apply=True) == "Small armor already in requested state"
+    assert execute("SELECT COUNT(*) FROM item_template WHERE entry BETWEEN 910800 AND 910803") == [(4,)]
+    assert execute("SELECT COUNT(*) FROM npc_vendor WHERE item BETWEEN 910800 AND 910803") == [(0,)]
+    execute(f"INSERT INTO {CHARACTERS}.item_instance (guid,itemEntry,owner_guid,enchantments) VALUES (123,910800,42,'')")
+    execute(f"INSERT INTO {CHARACTERS}.character_inventory (guid,bag,slot,item) VALUES (42,0,25,123)")
+    prototype_owner = ownership()
+    assert small_armor(retire=True) == "Small armor dry run passed"
+    assert small_armor(apply=True, retire=True).startswith("Small armor state committed")
+    assert small_armor(apply=True, retire=True) == "Small armor already in requested state"
+    assert execute("SELECT COUNT(*) FROM item_template WHERE entry BETWEEN 910800 AND 910803") == [(4,)]
+    assert ownership() == prototype_owner
+    print("Small armor passed dry run, collision refusal, replay and ownership-safe retirement.")
+
+
+    def expanded(apply=False, retire=False):
+        with mysql.connect(**connector_options) as connection, connection.cursor() as cursor:
+            return migrate_small_armor(connection, cursor, apply, retire, expansion=True)
+
+    assert expanded() == "Small armor dry run passed"
+    load_sql(container, Path(__file__).with_name("create_small_armor_expansion_ledger.sql").read_bytes())
+    execute("INSERT INTO item_template (entry) VALUES (910804)")
+    try:
+        expanded(apply=True)
+    except migration.MigrationError as error:
+        assert "small armor templates differs" in str(error)
+    else:
+        raise AssertionError("Expansion identifier collision accepted")
+    execute("DELETE FROM item_template WHERE entry=910804")
+    assert expanded(apply=True).startswith("Small armor state committed")
+    assert expanded(apply=True) == "Small armor already in requested state"
+    assert execute("SELECT COUNT(*) FROM item_template WHERE entry BETWEEN 910800 AND 910827") == [(28,)]
+    assert execute("SELECT COUNT(*) FROM npc_vendor WHERE item BETWEEN 910800 AND 910827") == [(0,)]
+    assert ownership() == prototype_owner
+    execute(f"INSERT INTO {CHARACTERS}.item_instance (guid,itemEntry,owner_guid,enchantments) VALUES (124,910804,42,'')")
+    execute(f"INSERT INTO {CHARACTERS}.character_inventory (guid,bag,slot,item) VALUES (42,0,26,124)")
+    expansion_owner = ownership()
+    assert expanded(apply=True, retire=True).startswith("Small armor state committed")
+    assert expanded(apply=True, retire=True) == "Small armor already in requested state"
+    assert execute("SELECT COUNT(*) FROM item_template WHERE entry BETWEEN 910800 AND 910827") == [(28,)]
+    assert ownership() == expansion_owner
+    print("Expanded small armor passed dry run, collision refusal, replay and ownership-safe retirement.")
+
+
+    def attribute_prototypes(apply=False, retire=False):
+        with mysql.connect(**connector_options) as connection, connection.cursor() as cursor:
+            return migrate_small_armor(connection, cursor, apply, retire, attributes=True)
+
+    assert attribute_prototypes() == "Small armor dry run passed"
+    load_sql(container, Path(__file__).with_name("create_attribute_prototype_ledger.sql").read_bytes())
+    execute("INSERT INTO item_template (entry) VALUES (910830)")
+    try:
+        attribute_prototypes(apply=True)
+    except migration.MigrationError as error:
+        assert "small armor templates differs" in str(error)
+    else:
+        raise AssertionError("Attribute prototype identifier collision accepted")
+    execute("DELETE FROM item_template WHERE entry=910830")
+    assert attribute_prototypes(apply=True).startswith("Small armor state committed")
+    assert attribute_prototypes(apply=True) == "Small armor already in requested state"
+    execute(f"INSERT INTO {CHARACTERS}.item_instance (guid,itemEntry,owner_guid,enchantments) VALUES (125,910830,42,'')")
+    execute(f"INSERT INTO {CHARACTERS}.character_inventory (guid,bag,slot,item) VALUES (42,0,27,125)")
+    attribute_owner = ownership()
+    assert attribute_prototypes(apply=True, retire=True).startswith("Small armor state committed")
+    assert attribute_prototypes(apply=True, retire=True) == "Small armor already in requested state"
+    assert execute("SELECT COUNT(*) FROM item_template WHERE entry BETWEEN 910830 AND 910834") == [(5,)]
+    assert execute("SELECT COUNT(*) FROM npc_vendor WHERE item BETWEEN 910830 AND 910834") == [(0,)]
+    assert ownership() == attribute_owner
+    print("Attribute prototypes passed dry run, collision refusal, replay and ownership-safe retirement.")
+
+    load_sql(container, Path(__file__).with_name("create_gear_sage_ledger.sql").read_bytes())
+
+    def sage(apply=False, retire=False, appearance="haramad"):
+        with mysql.connect(**connector_options) as connection, connection.cursor() as cursor:
+            return migrate_gear_sage(connection, cursor, apply, retire, appearance=appearance)
+
+    vendors = execute("SELECT * FROM npc_vendor ORDER BY entry, item, ExtendedCost")
+    assert "dry run" in sage()
+    assert not execute("SELECT entry FROM creature_template WHERE entry=%s", (SAGE_ENTRY,))
+    execute("INSERT INTO creature_template (entry,name) VALUES (%s,'Collision')", (SAGE_ENTRY,))
+    try:
+        sage(apply=True)
+    except migration.MigrationError as error:
+        assert "collision" in str(error).lower()
+    else:
+        raise AssertionError("Sage migration accepted an unowned entry")
+    assert execute("SELECT name FROM creature_template WHERE entry=%s", (SAGE_ENTRY,)) == [("Collision",)]
+    execute("DELETE FROM creature_template WHERE entry=%s", (SAGE_ENTRY,))
+    native = execute("SELECT * FROM creature_template WHERE entry IN (19674,19675) ORDER BY entry")
+    native_models = execute("SELECT * FROM creature_template_model WHERE CreatureID IN (19674,19675) ORDER BY CreatureID,Idx")
+    displays = execute("SELECT * FROM creature_model_info WHERE DisplayID IN (17870,21020) ORDER BY DisplayID")
+    assert native[0][0] == 19674 and native_models[0][2] == 21020 and len(displays) == 2
+    assert "committed" in sage(apply=True, appearance="legacy")
+    def model():
+        return execute("SELECT CreatureDisplayID,DisplayScale FROM creature_template_model WHERE CreatureID=%s", (SAGE_ENTRY,))
+    assert model() == [(17870, 1)]
+    assert "dry run" in sage()
+    assert model() == [(17870, 1)]
+    spawn = execute("SELECT * FROM creature WHERE guid=%s", (SAGE_GUID,))
+    assert "committed" in sage(apply=True)
+    assert "already" in sage(apply=True)
+    assert model() == [(21020, 0.75)]
+    execute("UPDATE creature_template_model SET DisplayScale=0.5 WHERE CreatureID=%s", (SAGE_ENTRY,))
+    try:
+        sage(apply=True, appearance="legacy")
+    except migration.MigrationError as error:
+        assert "appearance drift" in str(error)
+    else:
+        raise AssertionError("Gear Sage migration accepted appearance drift")
+    assert model() == [(21020, 0.5)]
+    execute("UPDATE creature_template_model SET DisplayScale=0.75 WHERE CreatureID=%s", (SAGE_ENTRY,))
+    assert "committed" in sage(apply=True, appearance="legacy")
+    assert model() == [(17870, 1)]
+    assert "committed" in sage(apply=True)
+    assert execute("SELECT * FROM creature WHERE guid=%s", (SAGE_GUID,)) == spawn
+    assert execute("SELECT npcflag FROM creature_template WHERE entry=%s", (SAGE_ENTRY,)) == [(1,)]
+    assert execute("SELECT * FROM creature_template WHERE entry IN (19674,19675) ORDER BY entry") == native
+    assert execute("SELECT * FROM creature_template_model WHERE CreatureID IN (19674,19675) ORDER BY CreatureID,Idx") == native_models
+    assert execute("SELECT * FROM creature_model_info WHERE DisplayID IN (17870,21020) ORDER BY DisplayID") == displays
+    assert "dry run" in sage(retire=True)
+    assert "committed" in sage(apply=True, retire=True)
+    assert not execute("SELECT id FROM creature WHERE guid=%s", (SAGE_GUID,))
+    assert "committed" in sage(apply=True)
+    assert execute("SELECT * FROM npc_vendor ORDER BY entry, item, ExtendedCost") == vendors
+    print("Gear Sage passed dry run, collision refusal, replay, retirement and vendor isolation.")
 
 
 def main():

@@ -49,6 +49,19 @@ jobs:
           git -C core apply --check "$scaling_patch"
           git -C core apply "$scaling_patch"
           python3 wayfarer/tools/check_item_scaling_hook.py core
+          xp_patch="$GITHUB_WORKSPACE/wayfarer/docs/patches/equipment-experience.patch"
+          git -C core apply --check "$xp_patch"
+          git -C core apply "$xp_patch"
+          python3 wayfarer/tools/check_experience_hook.py core
+          attributes_patch="$GITHUB_WORKSPACE/wayfarer/docs/patches/equipment-attributes.patch"
+          git -C core apply --check "$attributes_patch"
+          git -C core apply "$attributes_patch"
+          preview_patch="$GITHUB_WORKSPACE/wayfarer/docs/patches/equipment-preview.patch"
+          git -C core apply --check "$preview_patch"
+          git -C core apply "$preview_patch"
+          dialogue_patch="$GITHUB_WORKSPACE/wayfarer/docs/patches/dynamic-npc-dialogue.patch"
+          git -C core apply --check "$dialogue_patch"
+          git -C core apply "$dialogue_patch"
       - run: |
           mkdir -p core/modules/mod-wayfarer
           cp -R wayfarer/src wayfarer/conf core/modules/mod-wayfarer/

@@ -1,0 +1,98 @@
+diff --git a/src/server/game/Entities/Player/EquipmentExperience.h b/src/server/game/Entities/Player/EquipmentExperience.h
+new file mode 100644
+--- /dev/null
++++ b/src/server/game/Entities/Player/EquipmentExperience.h
+@@ -0,0 +1,52 @@
++#ifndef ACORE_EQUIPMENT_EXPERIENCE_H
++#define ACORE_EQUIPMENT_EXPERIENCE_H
++
++#include "Player.h"
++#include <functional>
++#include <limits>
++#include <optional>
++
++#define ACORE_HAS_EQUIPMENT_EXPERIENCE_HOOK 1
++
++namespace Acore::EquipmentExperience
++{
++enum class Source { Kill, Quest, DungeonQuest };
++
++struct Plan
++{
++    std::function<bool(AuraEffect const*)> keepAura;
++    uint32 equipmentBonusPercent = 0;
++};
++
++using Provider = std::optional<Plan> (*)(Player const&, Source);
++inline Provider GetPlan = nullptr;
++
++// Register a single provider during startup, before the world begins serving players.
++inline bool RegisterProvider(Provider provider)
++{
++    if (!provider || GetPlan)
++        return false;
++    GetPlan = provider;
++    return true;
++}
++
++inline uint32 Apply(Player const& player, Source source, AuraType aura, uint32 base)
++{
++    if (!base)
++        return 0;
++    auto const plan = GetPlan ? GetPlan(player, source) : std::nullopt;
++    if (!plan || !plan->keepAura || plan->equipmentBonusPercent > 100)
++        return static_cast<uint32>(base * player.GetTotalAuraMultiplier(aura));
++
++    // The native stack-group calculation still controls all non-replaced effects.
++    float const modified = base * player.GetTotalAuraMultiplier(aura, plan->keepAura);
++    if (!(modified > 0))
++        return 0;
++    constexpr uint32 maximum = std::numeric_limits<uint32>::max();
++    uint32 const afterAuras = modified >= static_cast<float>(maximum) ? maximum : static_cast<uint32>(modified);
++    uint64 const scaled = uint64(afterAuras) * (100 + plan->equipmentBonusPercent) / 100;
++    return static_cast<uint32>(scaled > maximum ? maximum : scaled);
++}
++}
++
++#endif
+diff --git a/src/server/game/Entities/Player/KillRewarder.cpp b/src/server/game/Entities/Player/KillRewarder.cpp
+--- a/src/server/game/Entities/Player/KillRewarder.cpp
++++ b/src/server/game/Entities/Player/KillRewarder.cpp
+@@ -20,6 +20,7 @@
+ #include "Formulas.h"
+ #include "Group.h"
+ #include "Pet.h"
++#include "EquipmentExperience.h"
+ #include "Player.h"
+ #include "ScriptMgr.h"
+ #include "SpellAuraDefines.h"
+@@ -178,7 +179,7 @@
+     if (xp)
+     {
+         // 4.2.2. Apply auras modifying rewarded XP (SPELL_AURA_MOD_XP_PCT).
+-        xp *= player->GetTotalAuraMultiplier(SPELL_AURA_MOD_XP_PCT);
++        xp = Acore::EquipmentExperience::Apply(*player, Acore::EquipmentExperience::Source::Kill, SPELL_AURA_MOD_XP_PCT, xp);
+ 
+         // 4.2.3. Give XP to player.
+         sScriptMgr->OnPlayerGiveXP(player, xp, _victim, PlayerXPSource::XPSOURCE_KILL);
+diff --git a/src/server/game/Entities/Player/PlayerQuest.cpp b/src/server/game/Entities/Player/PlayerQuest.cpp
+--- a/src/server/game/Entities/Player/PlayerQuest.cpp
++++ b/src/server/game/Entities/Player/PlayerQuest.cpp
+@@ -24,6 +24,7 @@
+ #include "GossipDef.h"
+ #include "Group.h"
+ #include "MapMgr.h"
++#include "EquipmentExperience.h"
+ #include "Player.h"
+ #include "PoolMgr.h"
+ #include "QuestPackets.h"
+@@ -1481,7 +1482,8 @@
+     uint32 xp = uint32(quest->XPValue(level) * GetQuestRate(quest->IsDFQuest()));
+ 
+     // handle SPELL_AURA_MOD_XP_QUEST_PCT auras
+-    xp *= GetTotalAuraMultiplier(SPELL_AURA_MOD_XP_QUEST_PCT);
++    auto const source = quest->IsDFQuest() ? Acore::EquipmentExperience::Source::DungeonQuest : Acore::EquipmentExperience::Source::Quest;
++    xp = Acore::EquipmentExperience::Apply(*this, source, SPELL_AURA_MOD_XP_QUEST_PCT, xp);
+ 
+     return xp;
+ }

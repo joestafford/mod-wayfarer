@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Runs only inside the disposable Enhanced build container.
+set -euo pipefail
+cmake -S /core -B /build > /tmp/playtest-cmake.log 2>&1 || { tail -25 /tmp/playtest-cmake.log; exit 1; }
+cd /build
+archive=$(ninja -t commands modules/libmodules.a | tail -1)
+case "$archive" in *" modules/libmodules.a "*) ;; *) exit 1 ;; esac
+mapfile -t objects < <(printf '%s\n' "$archive" | tr ' ' '\n' | grep -E '^modules/CMakeFiles/modules.dir/.*\.o$')
+targets=(src/server/apps/CMakeFiles/worldserver.dir/worldserver/Main.cpp.o)
+for object in "${objects[@]}"; do
+    case "$object" in
+        */mod-wayfarer/*|*/gen_scriptloader/static/ModulesLoader.cpp.o) targets+=("$object") ;;
+        *) [[ -f "$object" ]] || targets+=("$object") ;;
+    esac
+done
+ninja -j4 "${targets[@]}"
+if [[ -f /core/src/server/game/Entities/Player/EquipmentExperience.h ]]; then
+    game_dir=src/server/game
+    player_objects="$game_dir/CMakeFiles/game.dir/Entities/Player"
+    xp_objects=("$player_objects/KillRewarder.cpp.o" "$player_objects/PlayerQuest.cpp.o")
+    ninja -j2 "${xp_objects[@]}"
+    ar r "$game_dir/libgame.a" "${xp_objects[@]}"
+fi
+if [[ -f /core/src/server/game/Entities/Player/EquipmentAttributes.h ]]; then
+    game_dir=src/server/game
+    attribute_object="$game_dir/CMakeFiles/game.dir/Entities/Player/Player.cpp.o"
+    ninja -j2 "$attribute_object"
+    ar r "$game_dir/libgame.a" "$attribute_object"
+fi
+if grep -q ACORE_HAS_DYNAMIC_NPC_DIALOGUE /core/src/server/game/Entities/Creature/GossipDef.h; then
+    game_dir=src/server/game
+    game_objects="$game_dir/CMakeFiles/game.dir"
+    dialogue_objects=("$game_objects/Entities/Creature/GossipDef.cpp.o" "$game_objects/Handlers/QueryHandler.cpp.o"
+        "$game_objects/Server/Protocol/Opcodes.cpp.o")
+    ninja -j3 "${dialogue_objects[@]}"
+    ar r "$game_dir/libgame.a" "${dialogue_objects[@]}"
+fi
+# Reuse unaffected pinned objects and link with the exact CMake-generated commands.
+eval "$archive"
+link=$(ninja -t commands worldserver | tail -1 | sed 's@-o src/server/apps/worldserver @-o /tmp/worldserver-playtest @')
+case "$link" in *"-o /tmp/worldserver-playtest "*) ;; *) exit 1 ;; esac
+eval "$link"
+test -x /tmp/worldserver-playtest

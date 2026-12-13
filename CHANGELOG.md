@@ -14,3 +14,8 @@
 - Added Standard and Enhanced capability modes, strict unsupported-policy handling, a shared vendor authorization extension and a two-mode build matrix. Extended the fixture to rehearse ownership-only rollback.
 - Added the experimental shared gold quote extension, standalone price policies and diagnostics, economy profiles, and the scoped pinned-native pricing audit and reconciliation planner.
 - Audited 71 heirlooms against local DBC evidence and added independent experimental shield scaling and a collision-aware, acquisition-only retirement migration.
+
+## Phase 6
+
+- Audited native XP sources, equipment spells and exact production-recorded XP and progression module revisions.
+- Added equipment XP policy previews, read-only diagnostics and optional XP overlays. Runtime replacement remains gated.

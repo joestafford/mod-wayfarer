@@ -40,3 +40,13 @@ The vendor or template records and existing player equipment are outside the pol
 ## Administration
 
 Administrator-only commands are available in chat or console. `.wayfarer status` shows the global policy state, detected capability, and whether enforcement is active. `.wayfarer merchants` shows per-merchant registered, available and disabled counts. `.wayfarer inventory 900001` shows all policy decisions for that merchant. `.wayfarer item 910750` shows the matching offers, categories, native/custom tags and controlling rules. Counts are baseline policy counts. Native player-specific stock and eligibility checks still apply.
+
+## Equipment experience
+
+`Wayfarer.Heirlooms.XP.Enable = 1` and `Mode = Native` are the compatibility defaults. `Enable = 0` selects native behavior. `Mode = Disabled` and `Mode = Configured` require the optional core XP hook for runtime use. Set `DiagnosticOnly = 1` to preview on either build. An unsupported or invalid XP policy logs a startup error and leaves native XP active. These keys are startup-only and independent of merchant, price and shield settings.
+
+`DefaultBonusPercent`, `Category.<Native|Expanded|Shield>`, `Slot.<name>`, `Profile.<distribution ID>`, and `Item.<item ID>` set an integer percentage from 0 to 100. The last matching scope in that order wins. An omitted value uses the built-in slot default when no explicit scope matches. Head, Shoulders, Chest and Legs default to 10, Back and Finger to 5, and remaining slots to zero. Slots are Head, Neck, Shoulders, Chest, Legs, Back, Finger, Trinket, Weapon, MainHand, OffHand and Ranged. A one-handed Weapon uses an explicit actual-hand rule when present, otherwise Weapon. Each equipped item is evaluated independently, including both rings and both trinkets. `MaximumBonusPercent` defaults to 55 and caps only the configured total. Set it to 100 to use the policy's full supported range.
+
+Choose an [example XP overlay](../conf/examples/experience/) explicitly. Legacy keeps native behavior. Classic previews the native WotLK items' nominal values with expanded contributions set to zero and a proposed 25% cap. Casual and Accelerated preview proposed expanded equipment budgets. Hardcore previews suppression of managed bonuses. The four preview overlays make no runtime changes. Apply the overlay keys in the existing module configuration rather than appending duplicates.
+
+`.wayfarer xp` shows capability, mode, cap and spell evidence. `.wayfarer xp-item <item ID>` shows the baseline and policy origin. In game, select an online character and run `.wayfarer xp-equipment` to preview their eligible equipment and configured total without printing a character name or account data. Preview percentages are independent of observed XP awards.
