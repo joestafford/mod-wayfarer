@@ -15,3 +15,26 @@ The November 30, 2026 reference export verifies 311 vendor entries, including 33
 Native equipment XP is the default. The optional core extension enables live equipment XP replacement. The [experience guide](docs/EXPERIENCE.md) documents the integration and test profiles.
 
 The [local playtest runbook](docs/LOCAL_PLAYTEST.md) covers the persistent realm, operator commands and administrator acceptance profiles.
+
+### Adopting existing merchants in two cities
+
+Use `tools/deploy_locations.py` for the family world with five existing merchants
+in each of Silvermoon and Ironforge. Use this path instead of the single-site
+baseline and Sage installers. The historical baseline stays intact.
+`data/locations/family.json` lists each city's map, merchant rows
+(GUID, entry, X, Y, Z, facing) and Sage row (same fields except entry).
+All sites share one catalog and Sage template 900006. Add sites only after
+reviewing their existing merchant exports. Changing an owned site requires
+a separate migration. Avoid single-site retirement scripts after adoption.
+
+Generate the preview with `python3 -B tools/deploy_locations.py > check.sql`
+and installation with `python3 -B tools/deploy_locations.py --apply > apply.sql`.
+Run each using MySQL 8.4 batch input, e.g.
+`sudo mysql --skip-force --skip-reconnect acore_world < check.sql`.
+Stop on any error. After preview, stop the worldserver, take a verified backup,
+run apply.sql and repeat check.sql. Ledger creation commits separately and
+may leave empty tables on failure. The serializable transaction checks existing
+rows and inserts only missing Sage records and ownership metadata. No gear
+expansion is installed. Expect 10 merchants, 2 previously owned Sages on
+postflight and 311 offers. Restart and check gossip, height and facing near
+each Keeper in game. Ironforge coordinates are provisional until visually tested.
