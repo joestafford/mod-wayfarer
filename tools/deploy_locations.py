@@ -64,7 +64,7 @@ def literal(value):
     return str(value)
 
 
-def generate(cities, apply=False):
+def generate(cities, apply=False, upgrade=None):
     data = json.loads(BASELINE.read_text())
     merchants, sages = placements(cities, data)
     data['creature']['rows'] = merchants
@@ -95,6 +95,8 @@ def generate(cities, apply=False):
     emit("SET SESSION innodb_lock_wait_timeout=10;")
     emit("CREATE TEMPORARY TABLE wf_guard (ok INT NOT NULL CHECK(ok=1), test_name VARCHAR(80));")
     guard('world schema', "DATABASE()='acore_world'")
+    if upgrade and apply:
+        emit(Path(__file__).with_name('create_shield_ledger.sql').read_text())
     if apply:
         for name in ('baseline', 'gear_sage'):
             emit(Path(__file__).with_name(f'create_{name}_ledger.sql').read_text())
@@ -181,7 +183,9 @@ def generate(cities, apply=False):
     guard('occupied Sage position', 'NOT EXISTS(SELECT 1 FROM wf_sage_creature x JOIN creature y ON '
           'x.map=y.map AND x.guid<>y.guid AND ABS(x.position_z-y.position_z)<2 AND '
           'POW(x.position_x-y.position_x,2)+POW(x.position_y-y.position_y,2)<2.25)')
-    if apply:
+    if upgrade:
+        upgrade(emit, guard, stage, matches, apply)
+    elif apply:
         emit(f"INSERT INTO wayfarer_baseline (id,digest) SELECT 1,'{digest}' WHERE NOT EXISTS(SELECT 1 FROM wf_wayfarer_baseline);")
         for table, (columns, _) in definitions.items():
             projection = ','.join(map(identifier, columns))

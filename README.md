@@ -38,3 +38,17 @@ rows and inserts only missing Sage records and ownership metadata. No gear
 expansion is installed. Expect 10 merchants, 2 previously owned Sages on
 postflight and 311 offers. Restart and check gossip, height and facing near
 each Keeper in game. Ironforge coordinates are provisional until visually tested.
+
+#### Ironforge relocation and first shield installation
+
+For worlds already adopted with family-v1.json, generate a one-time preview
+with `python3 -B tools/upgrade_ironforge.py > check.sql` and use the same
+command with `--apply` before the redirection for apply.sql. Follow the
+backup and shutdown procedure above. For postflight use the current
+`deploy_locations.py` preview, since the upgrade intentionally rejects a
+second installation. The six Ironforge GUIDs move together with the location
+digest and four experimental shield templates and offers. MySQL DDL can
+leave an empty shield ledger on failure. Inspect before retrying. Verify
+`wayfarer scaling` after startup (75 Keeper cache entries with only shields
+added, 71 persistent). Check spacing and floor height in game. No extra
+armor is installed.

@@ -33,3 +33,15 @@ class LocationTests(unittest.TestCase):
     def test_missing_merchant(self):
         self.sites[1]['merchants'].pop()
         self.assertRaises(ValueError, locations.generate, self.sites)
+
+    def test_ironforge_upgrade(self):
+        from upgrade_ironforge import upgrade
+        old = json.loads(locations.PROFILE.with_name('family-v1.json').read_text())
+        self.assertEqual(old[0], self.sites[0])
+        preview = locations.generate(old, False, upgrade)
+        self.assertNotRegex(preview, r'(?m)^(UPDATE |INSERT INTO item_template|COMMIT;)')
+        sql = locations.generate(old, True, upgrade)
+        self.assertEqual(sql.count('INSERT INTO wf_shields '), 4)
+        self.assertIn('UPDATE creature c JOIN wf_move m USING(guid,id,map)', sql)
+        self.assertNotIn('INSERT INTO npc_vendor', sql)
+        self.assertEqual(sql.count('COMMIT;'), 1)
